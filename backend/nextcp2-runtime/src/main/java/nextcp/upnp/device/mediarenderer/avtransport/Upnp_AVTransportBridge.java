@@ -12,8 +12,10 @@ import nextcp.dto.TrackTimeDto;
 import nextcp.dto.TransportServiceStateDto;
 import nextcp.upnp.device.mediarenderer.MediaRendererDevice;
 import nextcp.upnp.modelGen.schemasupnporg.aVTransport1.AVTransportService;
+import nextcp.upnp.modelGen.schemasupnporg.aVTransport1.actions.GetMediaInfoInput;
 import nextcp.upnp.modelGen.schemasupnporg.aVTransport1.actions.GetPositionInfoInput;
 import nextcp.upnp.modelGen.schemasupnporg.aVTransport1.actions.GetPositionInfoOutput;
+import nextcp.upnp.modelGen.schemasupnporg.aVTransport1.actions.GetTransportInfoInput;
 import nextcp.upnp.modelGen.schemasupnporg.aVTransport1.actions.NextInput;
 import nextcp.upnp.modelGen.schemasupnporg.aVTransport1.actions.PauseInput;
 import nextcp.upnp.modelGen.schemasupnporg.aVTransport1.actions.PlayInput;
@@ -85,6 +87,12 @@ public class Upnp_AVTransportBridge extends BaseAvTransportChangeEventImpl imple
 
     public void play(String uri, String metaData)
     {
+        var playlist = device.getPlaylist();
+        if (playlist != null)
+        {
+            playlist.playStandalone(uri, metaData);
+            return;
+        }
         setUrl(uri, metaData);
         play();
     }
@@ -121,11 +129,40 @@ public class Upnp_AVTransportBridge extends BaseAvTransportChangeEventImpl imple
     @Override
     public void stop()
     {
+        var playlist = device.getPlaylist();
+        if (playlist != null)
+        {
+            playlist.stop();
+            return;
+        }
+        stopRenderer();
+    }
+
+    public void stopRenderer()
+    {
         device.checkServicesOnline();
         StopInput inp = new StopInput();
         inp.InstanceID = 0L;
         avTransport().stop(inp);
-        device.getPlaylist().stop();
+    }
+
+    public boolean supportsNextUrl()
+    {
+        return avTransport().hasAction("SetNextAVTransportURI");
+    }
+
+    public String readTransportState()
+    {
+        GetTransportInfoInput input = new GetTransportInfoInput();
+        input.InstanceID = 0L;
+        return avTransport().getTransportInfo(input).CurrentTransportState;
+    }
+
+    public String readCurrentUri()
+    {
+        GetMediaInfoInput input = new GetMediaInfoInput();
+        input.InstanceID = 0L;
+        return avTransport().getMediaInfo(input).CurrentURI;
     }
 
     public void setNextUrl(String streamingURL, String trackMetadata)

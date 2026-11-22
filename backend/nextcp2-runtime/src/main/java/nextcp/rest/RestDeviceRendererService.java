@@ -184,6 +184,12 @@ public class RestDeviceRendererService
     {
         MediaRendererDevice device = deviceRegistry.getMediaRendererByUDN(new UDN(udn));
         checkDevice(device, "play");
+        var playlist = device.getPlaylist();
+        if (playlist != null && playlist.skipWhileActive())
+        {
+            device.getPlaylist().next();
+            return;
+        }
         device.getTransportServiceBridge().next();
     }
 

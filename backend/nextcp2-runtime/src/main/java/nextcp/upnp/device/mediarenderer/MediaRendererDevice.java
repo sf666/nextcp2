@@ -227,6 +227,7 @@ public class MediaRendererDevice extends BaseDevice implements ISchedulerService
 
         if (hasOhPlaylistService())
         {
+            playlist = null;
         	log.info(String.format("[%s] PlaylistSerive: initialize OpenHome playlist implementation ...", getFriendlyName()));
             oh_playlistBridge = new OhPlaylistBridge(oh_playlistService, getDtoBuilder(), this);
             OhPlaylistBridge ohPlaylist = oh_playlistBridge;
@@ -240,7 +241,10 @@ public class MediaRendererDevice extends BaseDevice implements ISchedulerService
         	log.info(String.format("[%s] PlaylistSerive: initialize nextCp/2 playlist implementation ...", getFriendlyName()));
             if (avTransportEventListener != null && hasUpnpAvTransport())
             {
-                playlist = new CpPlaylistService(this);
+                if (playlist == null)
+                {
+                    playlist = new CpPlaylistService(this);
+                }
                 playlistService = playlist;
                 avTransportEventListener.addEventListener(playlist);
             }
@@ -666,6 +670,10 @@ public class MediaRendererDevice extends BaseDevice implements ISchedulerService
         if (hasOhInfoService() && tickWaitPeriodPassed(counter) && !ohInfoServiceEventListener.isReceivingEvents())
         {
             updateOpenHomeInfo();
+        }
+        if (playlist != null && tickWaitPeriodPassed(counter))
+        {
+            playlist.refreshPlayback();
         }
         if (hasOhTimeService())
         {

@@ -43,6 +43,11 @@ public class RestTransportService extends BaseRestService {
 	public void playResource(@RequestBody PlayRequestDto playRequest) {
 		log.debug("playResource called ... ");
 		MediaRendererDevice device = checkPlayInput(playRequest);
+		var playlist = device.getPlaylist();
+		if (playlist != null) {
+			playlist.playResource(playRequest.streamUrl, playRequest.streamMetadata);
+			return;
+		}
 		if (device.isPlaylistPlaying()) {
 			log.info("Playlist is playig. Try to find current song in playlist ... ");
 			if (device.getPlaylistServiceBridge().seekId(playRequest.streamUrl)) {

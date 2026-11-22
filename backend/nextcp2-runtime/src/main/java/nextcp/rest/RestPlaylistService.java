@@ -21,6 +21,7 @@ import nextcp.dto.PlaylistAddContainerRequest;
 import nextcp.dto.PlaylistState;
 import nextcp.upnp.device.DeviceRegistry;
 import nextcp.upnp.device.mediarenderer.MediaRendererDevice;
+import nextcp.upnp.device.mediarenderer.playlist.CpPlaylistService;
 import nextcp.upnp.device.mediaserver.MediaServerDevice;
 import nextcp.upnp.modelGen.avopenhomeorg.playlist1.actions.InsertInput;
 import nextcp.upnp.modelGen.schemasupnporg.contentDirectory1.actions.BrowseInput;
@@ -208,13 +209,19 @@ public class RestPlaylistService extends BaseRestService
                 log.warn("{} no playlist service bridge available", rendererDevice.getFriendlyName());
                 throw failed("Device " + rendererDevice.getFriendlyName() + " has no playlist implementation set.", null);
             }
-            	
+
+            ContainerItemDto items = getSongsToAdd(req);
+            if (rendererDevice.getPlaylistServiceBridge() instanceof CpPlaylistService playlist)
+            {
+                playlist.insertAndPlayContainer(items, req.shuffle);
+                return;
+            }
             rendererDevice.getPlaylistServiceBridge().deleteAll();
             if (req.shuffle != null)
             {
                 rendererDevice.getPlaylistServiceBridge().setShuffle(req.shuffle);
             }
-            rendererDevice.getPlaylistServiceBridge().insertAndPlayContainer(getSongsToAdd(req));
+            rendererDevice.getPlaylistServiceBridge().insertAndPlayContainer(items);
         }
         catch (Exception e)
         {

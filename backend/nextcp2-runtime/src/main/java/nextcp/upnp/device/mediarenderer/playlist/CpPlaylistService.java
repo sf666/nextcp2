@@ -1,657 +1,577 @@
 package nextcp.upnp.device.mediarenderer.playlist;
 
+import java.net.URI;
+import java.util.ArrayList;
 import java.util.Collections;
-import java.util.LinkedList;
+import java.util.HashSet;
 import java.util.List;
-import java.util.Optional;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Predicate;
 
-import org.apache.commons.lang.StringUtils;
+import org.apache.commons.lang3.StringUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.context.ApplicationEventPublisher;
 
 import nextcp.domainmodel.device.services.IPlaylistService;
 import nextcp.dto.ContainerItemDto;
 import nextcp.dto.ItemDto;
 import nextcp.dto.PlaylistState;
 import nextcp.dto.RendererPlaylist;
-import nextcp.rest.DtoBuilder;
+import nextcp.upnp.GenActionException;
 import nextcp.upnp.device.mediarenderer.MediaRendererDevice;
+import nextcp.upnp.device.mediarenderer.avtransport.AvTransportState;
 import nextcp.upnp.device.mediarenderer.avtransport.BaseAvTransportChangeEventImpl;
-import nextcp.upnp.device.mediarenderer.playlist.playStrategy.IPlaylistFillStrategy;
-import nextcp.upnp.device.mediarenderer.playlist.playStrategy.RandomPlaybackStrategy;
-import nextcp.upnp.device.mediarenderer.playlist.playStrategy.SequencialPlaybackStrategy;
+import nextcp.upnp.device.mediarenderer.avtransport.Upnp_AVTransportBridge;
 import nextcp.upnp.modelGen.avopenhomeorg.playlist1.actions.InsertInput;
-import nextcp.util.BackendException;
 
 /**
- * central playlist service. Implementation sucks a little.
- * 
+ * Manages the queue for renderers that only provide AVTransport.
  */
 public class CpPlaylistService extends BaseAvTransportChangeEventImpl implements IPlaylistService {
 
-	public enum TransportState {
-		Stopped, Playing, Paused, Buffering
-	};
+	private enum TransportState {
+		Stopped, Playing, Paused
+	}
 
-	private static final Logger log = LoggerFactory.getLogger(CpPlaylistService.class.getName());
+	private static final Logger log = LoggerFactory.getLogger(CpPlaylistService.class);
+	private static final long MAX_TRACKS = 16384L;
+	private static final long START_GRACE_NANOS = TimeUnit.SECONDS.toNanos(2);
 
-	private static final Long MAX_TRACKS = 16384L;
+	private final MediaRendererDevice device;
+	private final List<ItemDto> playlistItems = new ArrayList<>();
+	private final List<ItemDto> playbackOrder = new ArrayList<>();
 
-	//
-	// state handling
-	// ===========================================================================================
-
-	private PlaylistState state = new PlaylistState();
-
-	// Playlist with songs
-	private LinkedList<ItemDto> playlistItems = new LinkedList<>();
-
-	// Index list : intention is to define play order. Songs will be played from
-	// start to end of this list.
-	private LinkedList<Integer> playbackItems = new LinkedList<Integer>();
-
-	//
-	// convenience states for playlistItems
-	// ===========================================================================================
-
-	// URL's of songs. Index is must macht 1:1 to playlistItems !
-	private LinkedList<String> songUrls = new LinkedList<String>();
-
-	private LinkedList<String> oldPlaybackItems = new LinkedList<String>();
-
-	private String nextSongUrl = null;
-
-	private int currentSongIdx = 0;
-
-	private MediaRendererDevice device;
+	// The prefix before nextIndex is consumed in this cycle. A manual selection can
+	// change the current track without moving this boundary past any other entry.
+	private int nextIndex;
+	private ItemDto currentTrack;
+	private ItemDto preparedNext;
+	private long lastStart;
+	private boolean playbackObserved;
+	private boolean repeat;
+	private boolean shuffle;
+	private TransportState transportState = TransportState.Stopped;
 
 	public CpPlaylistService(MediaRendererDevice device) {
 		this.device = device;
-		state.udn = device.getUdnAsString();
-		state.Id = 0L;
-		state.ProtocolInfo = "";
-		state.Repeat = false;
-		state.Shuffle = false;
-		state.TracksMax = MAX_TRACKS;
-		state.TransportState = TransportState.Stopped.name();
-
-		if (device != null) {
-			this.device = device;
-			if (device.hasUpnpAvTransport()) {
-				log.info("starting internal playlist implementation for device : " + device.getFriendlyName());
-				getEventPublisher().publishEvent(state);
-			}
-		}
+		log.info("Starting internal playlist for {}", device.getFriendlyName());
 	}
 
-	protected MediaRendererDevice getDevice() {
-		return device;
+	public synchronized boolean isPlaylistPlaying() {
+		return transportState == TransportState.Playing;
 	}
 
-	private ApplicationEventPublisher getEventPublisher() {
-		return getDevice().getEventPublisher();
+	private boolean isActive() {
+		return transportState != TransportState.Stopped;
 	}
 
-	private DtoBuilder getDtoBuilder() {
-		return getDevice().getDtoBuilder();
-	}
-
-	private void reset() {
-		currentSongIdx = 0;
-		playlistItems.clear();
-		playbackItems.clear();
-		songUrls.clear();
-		oldPlaybackItems.clear();
-
-		updateSongUrls();
+	private Upnp_AVTransportBridge transport() {
+		return device.getAvTransportBridge();
 	}
 
 	@Override
-	public void transportStateChange(String value) {
-		if (getDevice().hasProductService() && !"Playlist".equalsIgnoreCase(getDevice().getProductService().getCurrentInputSource().Type)) {
-			log.debug("[{}] ignoring transport state change, because input source type is not 'Playlist'",
-				getDevice().getFriendlyName());
+	public synchronized void processingFinished(AvTransportState state) {
+		if (!isActive()) {
 			return;
 		}
 
-		log.debug("[{}] transportStateChange to : {}", getDevice().getFriendlyName(), value);
-		if ("PAUSED_PLAYBACK".equalsIgnoreCase(value)) {
-			log.debug(
-				String.format("[%s] transportStateChange to PAUSED_PLAYBACK. Proceeding to next song ...", getDevice().getFriendlyName()));
-			proceedToNextSongToPlay();
-		} else if ("STOPPED".equalsIgnoreCase(value) || "TRANSITIONING".equalsIgnoreCase(value)) {
-			log.debug(String.format("[%s] transportStateChange to STOPPED/TRANSITIONING. Proceeding to next song ...",
-				getDevice().getFriendlyName()));
-			proceedToNextSongToPlay();
-		} else if ("PLAYING".equalsIgnoreCase(value)) {
-			log.debug(String.format("[%s] transportStateChange to PLAYING. Do nothing ...", getDevice().getFriendlyName()));
-		} else {
-			log.debug(String.format("[%s] not processed : %s", getDevice().getFriendlyName(), value));
+		// A manual URI change can emit delayed events for the previous track. Use
+		// events as a prompt to read the renderer rather than as commands to advance.
+		String uri = StringUtils.defaultIfBlank(state.CurrentTrackURI, state.AVTransportURI);
+		if (isStopped(state.TransportState)
+			|| "PAUSED_PLAYBACK".equalsIgnoreCase(state.TransportState)
+			|| !playbackObserved || !currentTrack.streamingURL.equals(uri)
+			|| !isPlaylistPlaying()) {
+			refreshPlayback();
 		}
 	}
 
-	private boolean hasNextUriSupport() {
-		log.debug("nextAVTransportUri : " + device.getAvTransportEventListener().getCurrentAvTransportState().NextAVTransportURI);
-		return !"NOT_IMPLEMENTED".equalsIgnoreCase(device.getAvTransportEventListener().getCurrentAvTransportState().NextAVTransportURI);
-	}
-
-	private void proceedToNextSongToPlay() {
-		log.debug("proceedToNextSongToPlay ...");
-		if (!hasNextUriSupport()) {
-			log.debug("device has no nextUriSupport. Proceeding to next song ... ");
-			if (isPlaylistPlaying()) {
-				ItemDto nextSong = moveToNextTrack();
-				if (nextSong != null) {
-					log.info(String.format("proceedToNextSongToPlayNoNextUriSupport : set URL to %s", nextSong.streamingURL));
-					getDevice().getAvTransportBridge().setUrl(nextSong.streamingURL, nextSong.currentTrackMetadata);
-					getDevice().getTransportServiceBridge().play();
-				} else {
-					log.info("proceedToNextSongToPlayNoNextUriSupport : stopping ...");
-					stop();
-				}
-			} else {
-				log.info("device is not in playing state. Do nothing ... ");
-			}
-		} else {
-			log.debug("device has nextUriSupport. Do nothing ... ");
+	/** Also called by the renderer watchdog when a subscription misses a track change or stop. */
+	public synchronized void refreshPlayback() {
+		if (!isActive()) {
+			return;
 		}
-	}
-
-	@Override
-	public void currentTrackURIChange(String value) {
-		log.debug("[{}] currentTrackURIChange to : {}", getDevice().getFriendlyName(), value);
-		super.currentTrackURIChange(value);
-		proceedToNextSongNextUriSupport(value);
-	}
-
-	private void proceedToNextSongNextUriSupport(String value) {
-		log.debug("current song index is : " + currentSongIdx);
-		log.debug("[{}] proceedToNextSongNextUriSupport ...", getDevice().getFriendlyName());
-		if (hasNextUriSupport()) {
-			if (StringUtils.isEmpty(value)) {
-				log.debug(String.format("[%s] device has no 'current track' uri set.", getDevice().getFriendlyName()));
+		try {
+			String status = transport().readTransportState();
+			boolean stopped = isStopped(status);
+			if (!"PLAYING".equalsIgnoreCase(status) && !"PAUSED_PLAYBACK".equalsIgnoreCase(status)
+				&& !stopped) {
 				return;
 			}
 
-			if (isPlaylistPlaying()) {
-				if (getCurrentTrack() != null && getCurrentTrack().streamingURL.equals(value)) {
-					log.debug("[{}] media renderer device is playing current track : {}", getDevice().getFriendlyName(), value);
-				} else if (nextSongUrl != null && nextSongUrl.contentEquals(value)) {
-					log.debug("[{}] media renderer device proceeded to next song in queue : {}", getDevice().getFriendlyName(), value);
-					moveToNextTrack();
-					setNextSongFromQueue();
-				} else {
-					log.info(
-						"[{}] media renderer device is controlled by another device. Pause playing queue until playback stops ... current uri : {}",
-						getDevice().getFriendlyName(), value);
+			String uri = transport().readCurrentUri();
+			if (stopped) {
+				boolean expectedUri = isUnreportedUri(uri) || currentTrack.streamingURL.equals(uri)
+					|| preparedNext != null && preparedNext.streamingURL.equals(uri);
+				if (isPlaylistPlaying() && expectedUri && (playbackObserved || startGraceElapsed())
+					&& (preparedNext == null || isStopped(transport().readTransportState()))) {
+					advance();
 				}
+				return;
+			}
+
+			TransportState state = "PAUSED_PLAYBACK".equalsIgnoreCase(status) ? TransportState.Paused : TransportState.Playing;
+			if (preparedNext != null && preparedNext.streamingURL.equals(uri)) {
+				selectNext(preparedNext);
+				playbackObserved = true;
+				setTransportState(state);
+				prepareNext();
+			} else if (currentTrack.streamingURL.equals(uri) || isUnreportedUri(uri)) {
+				playbackObserved = true;
+				if (state != transportState) {
+					setTransportState(state);
+				}
+			} else if (playbackObserved || startGraceElapsed()) {
+				log.debug("{} switched to a URI outside the queue", device.getFriendlyName());
+				preparedNext = null;
+				currentTrack = null;
+				setTransportState(TransportState.Stopped);
+			}
+		} catch (GenActionException e) {
+			log.debug("{}: could not update queue playback", device.getFriendlyName(), e);
+		}
+	}
+
+	private boolean startGraceElapsed() {
+		return System.nanoTime() - lastStart >= START_GRACE_NANOS;
+	}
+
+	private static boolean isStopped(String status) {
+		return "STOPPED".equalsIgnoreCase(status) || "NO_MEDIA_PRESENT".equalsIgnoreCase(status);
+	}
+
+	private static boolean isUnreportedUri(String uri) {
+		return StringUtils.isBlank(uri) || "NOT_IMPLEMENTED".equalsIgnoreCase(uri);
+	}
+
+	private ItemDto peekNext() {
+		if (nextIndex < playbackOrder.size()) {
+			return playbackOrder.get(nextIndex);
+		}
+		return repeat && !playbackOrder.isEmpty() ? playbackOrder.getFirst() : null;
+	}
+
+	private void consume(ItemDto song) {
+		int offset = playbackOrder.subList(nextIndex, playbackOrder.size()).indexOf(song);
+		if (offset == 0) {
+			nextIndex++;
+		} else if (offset > 0) {
+			playbackOrder.remove(nextIndex + offset);
+			playbackOrder.add(nextIndex++, song);
+		}
+	}
+
+	private void selectNext(ItemDto song) {
+		if (nextIndex == playbackOrder.size()) {
+			nextIndex = 0;
+		}
+		consume(song);
+		currentTrack = song;
+	}
+
+	private void advance() {
+		ItemDto next = peekNext();
+		if (next == null) {
+			cancelPlayback();
+			return;
+		}
+		startNext(next);
+	}
+
+	private void startNext(ItemDto song) {
+		startOnRenderer(song);
+		selectNext(song);
+		setTransportState(TransportState.Playing);
+		prepareNext();
+	}
+
+	private void startOnRenderer(ItemDto song) {
+		transport().setUrl(song.streamingURL, song.currentTrackMetadata);
+		transport().play();
+		lastStart = System.nanoTime();
+		playbackObserved = false;
+	}
+
+	private void startSelected(ItemDto song) {
+		startOnRenderer(song);
+		consume(song);
+		currentTrack = song;
+		setTransportState(TransportState.Playing);
+		prepareNext();
+	}
+
+	private void prepareNext() {
+		ItemDto next = peekNext();
+		// An equal URI cannot signal a track change. Start it explicitly after STOPPED.
+		if (next != null && next.streamingURL.equals(currentTrack.streamingURL)) {
+			next = null;
+		}
+		programNext(next);
+	}
+
+	private void programNext(ItemDto next) {
+		if (!transport().supportsNextUrl()) {
+			preparedNext = null;
+			return;
+		}
+		try {
+			if (next != null) {
+				transport().setNextUrl(next.streamingURL, next.currentTrackMetadata);
+			} else {
+				transport().setNextUrl("", "");
+			}
+			preparedNext = next;
+		} catch (GenActionException e) {
+			preparedNext = null;
+			log.debug("{}: could not prepare the next URI, will advance when stopped", device.getFriendlyName(), e);
+		}
+	}
+
+	/** Plays a library selection while preserving the remaining queue if it is active. */
+	public synchronized void playResource(String uri, String metadata) {
+		if (!isActive()) {
+			playStandalone(uri, metadata);
+			return;
+		}
+
+		ItemDto song = findByUri(uri);
+		if (song == null) {
+			ItemDto selected = itemFor(uri, metadata);
+			song = findMatchingEntry(item -> sameReferencedTrack(item, selected));
+			if (song == null) {
+				song = selected;
+			}
+		}
+		startSelected(song);
+	}
+
+	/** Starts a separate source such as radio without advancing the library queue. */
+	public synchronized void playStandalone(String uri, String metadata) {
+		transport().setUrl(uri, metadata);
+		cancelPlayback();
+		transport().play();
+	}
+
+	private ItemDto findByUri(String uri) {
+		return findMatchingEntry(item -> item.streamingURL.equals(uri));
+	}
+
+	private ItemDto findMatchingEntry(Predicate<ItemDto> matches) {
+		for (int i = nextIndex; i < playbackOrder.size(); i++) {
+			ItemDto item = playbackOrder.get(i);
+			if (matches.test(item)) {
+				return item;
+			}
+		}
+		return playlistItems.stream().filter(matches).findFirst().orElse(null);
+	}
+
+	private static boolean sameReferencedTrack(ItemDto queued, ItemDto selected) {
+		String queuedId = StringUtils.defaultIfBlank(queued.refId, queued.objectID);
+		String selectedId = StringUtils.defaultIfBlank(selected.refId, selected.objectID);
+		if (StringUtils.isBlank(queuedId) || !queuedId.equals(selectedId)) {
+			return false;
+		}
+		try {
+			URI queuedUri = URI.create(queued.streamingURL);
+			URI selectedUri = URI.create(selected.streamingURL);
+			return queuedUri.getAuthority() != null && queuedUri.getAuthority().equalsIgnoreCase(selectedUri.getAuthority())
+				&& StringUtils.equalsIgnoreCase(queuedUri.getScheme(), selectedUri.getScheme());
+		} catch (IllegalArgumentException e) {
+			return false;
+		}
+	}
+
+	private ItemDto itemFor(String uri, String metadata) {
+		ItemDto item = device.getDtoBuilder().extractXmlAsMusicItem(metadata);
+		if (item == null) {
+			item = new ItemDto();
+		}
+		item.streamingURL = uri;
+		item.currentTrackMetadata = metadata;
+		return item;
+	}
+
+	@Override
+	public synchronized void play() {
+		if (isActive()) {
+			transport().play();
+			lastStart = System.nanoTime();
+			playbackObserved = false;
+			setTransportState(TransportState.Playing);
+		} else if (nextIndex == playbackOrder.size() && !playbackOrder.isEmpty()) {
+			startNext(playbackOrder.getFirst());
+		} else {
+			advance();
+		}
+	}
+
+	@Override
+	public synchronized void next() {
+		if (peekNext() == null) {
+			if (isActive()) {
+				stop();
 			}
 		} else {
-			log.debug("[{}] device has no nextUriSupport. Do nothing ...", getDevice().getFriendlyName());
+			advance();
 		}
 	}
 
-	public boolean isPlaylistPlaying() {
-		return TransportState.Playing.name().equals(state.TransportState);
+	public synchronized boolean skipWhileActive() {
+		if (!isActive()) {
+			return false;
+		}
+		next();
+		return true;
 	}
 
-	/**
-	 * Initializes playlist for
-	 */
-	public void initPlaylist() {
-		currentSongIdx = 0;
-		playbackItems = getFillStrategy().init(playlistItems);
-		updateSongUrls();
-	}
-
-	private void updateSongUrls() {
-		songUrls.clear();
-		for (ItemDto song : playlistItems) {
-			songUrls.add(song.streamingURL);
+	@Override
+	public synchronized void pause() {
+		transport().pause();
+		if (isActive()) {
+			setTransportState(TransportState.Paused);
 		}
 	}
 
-	/**
-	 * returns playlist strategy depending on shuffle mode
-	 * 
-	 * @return
-	 */
-	private IPlaylistFillStrategy getFillStrategy() {
-		if (isRandomPlayback()) {
-			return new RandomPlaybackStrategy();
-		} else {
-			return new SequencialPlaybackStrategy();
+	@Override
+	public synchronized void stop() {
+		transport().stopRenderer();
+		cancelPlayback();
+	}
+
+	private void cancelPlayback() {
+		if (isActive()) {
+			currentTrack = null;
+			setTransportState(TransportState.Stopped);
+		}
+		if (preparedNext != null) {
+			programNext(null);
 		}
 	}
 
-	/**
-	 * @param url
-	 * @return true if url is the current active song url
-	 */
-	public boolean isActiveSongUrl(String url) {
-		return url.equals(playlistItems.get(currentSongIdx).streamingURL);
+	@Override
+	public synchronized void deleteAll() {
+		cancelPlayback();
+		playlistItems.clear();
+		playbackOrder.clear();
+		nextIndex = 0;
+		publishItems();
 	}
 
-	public boolean isSongInPlaylist(String url) {
-		return songUrls.contains(url);
-	}
-
-	public boolean isRandomPlayback() {
-		return state.Shuffle;
-	}
-
-	public void setRandomPlayback(boolean randomPlayback) {
-		state.Shuffle = randomPlayback;
-		initPlaylist();
-	}
-
-	public boolean isRepeatPlayback() {
-		return state.Repeat;
-	}
-
-	public void setRepeatPlayback(boolean repeatPlayback) {
-		this.state.Repeat = repeatPlayback;
-		getDevice().getEventPublisher().publishEvent(state);
-	}
-
-	public List<ItemDto> getPlaylist() {
-		return Collections.unmodifiableList(playlistItems);
-	}
-
-	public ItemDto getCurrentTrack() {
-		if (playlistItems.isEmpty()) {
-			log.debug("getCurrentTrack is Empty.");
-			return null;
+	@Override
+	public synchronized void deleteId(long id) {
+		ItemDto item = findById(id);
+		if (item == null) {
+			return;
 		}
-		return playlistItems.get(playbackItems.get(currentSongIdx));
+		playlistItems.remove(item);
+		int index = playbackOrder.indexOf(item);
+		playbackOrder.remove(index);
+		if (index < nextIndex) {
+			nextIndex--;
+		}
+		if (isActive()) {
+			prepareNext();
+		}
+		publishItems();
+		publishState();
 	}
 
-	/**
-	 * Initializes new playlist
-	 * 
-	 * @param songs
-	 */
-	public void setPlaylist(LinkedList<ItemDto> playlist) {
-		this.playlistItems = playlist;
-		getEventPublisher().publishEvent(createPlaylistEventObject());
+	private ItemDto findById(long id) {
+		String objectId = Long.toString(id);
+		return playlistItems.stream().filter(item -> objectId.equals(item.objectID)).findFirst().orElse(null);
 	}
 
-	public void addSongToPlaylist(ItemDto song) {
-		addSongToPlaylist(song, playbackItems.size());
-	}
-
-	public void addSongToPlaylist(ItemDto song, int position) {
-		if (!playlistItems.contains(song)) {
-			log.debug("adding song to playlist : {}", song != null ? song.toString() : "NULL");
-			playlistItems.addLast(song);
-			playbackItems = getFillStrategy().addElement(playbackItems, position);
-			updateSongUrls();
-			getEventPublisher().publishEvent(createPlaylistEventObject());
-		} else {
-			throw new BackendException(BackendException.PLAYLIST_ALREADY_ADDED, "song already added");
+	@Override
+	public synchronized void seekId(long id) {
+		ItemDto song = findById(id);
+		if (song != null) {
+			startSelected(song);
 		}
 	}
 
-	public int addAllSongToPlaylist(List<ItemDto> songsToAdd) {
-		log.debug("addAllSongToPlaylist. Number of songs given : {}", songsToAdd.size());
-		// remove double entries ...
-		songsToAdd.removeAll(playlistItems);
+	@Override
+	public synchronized boolean seekId(String streamUrl) {
+		ItemDto song = findByUri(streamUrl);
+		if (song == null) {
+			return false;
+		}
+		startSelected(song);
+		return true;
+	}
 
-		if (!songsToAdd.isEmpty()) {
-			playlistItems.addAll(songsToAdd);
-			updateSongUrls();
-			int firstElementPosition = playlistItems.indexOf(songsToAdd.get(0));
-			int lastElementPosition = playlistItems.indexOf(songsToAdd.get(songsToAdd.size() - 1));
-			if (log.isDebugEnabled()) {
-				log.debug(String.format("firstElementPosition : %d / lastElementPosition : %d", firstElementPosition, lastElementPosition));
+	@Override
+	public synchronized void insertAndPlayContainer(ContainerItemDto items) {
+		insertAndPlayContainer(items, null);
+	}
+
+	public synchronized void insertAndPlayContainer(ContainerItemDto items, Boolean shuffleMode) {
+		List<ItemDto> songs = new ArrayList<>();
+		for (ItemDto song : items.items) {
+			if (isPlayable(song)) {
+				songs.add(song);
 			}
-			playbackItems = getFillStrategy().addAllElement(playbackItems, firstElementPosition, lastElementPosition);
-			log.info("added {} songs", songsToAdd.size());
-			getEventPublisher().publishEvent(createPlaylistEventObject());
-			return songsToAdd.size();
-		} else {
-			log.info("addAllSongToPlaylist: all songs already in playlist.");
 		}
+		if (songs.isEmpty()) {
+			return;
+		}
+
+		boolean useShuffle = shuffleMode == null ? shuffle : shuffleMode;
+		List<ItemDto> order = new ArrayList<>(songs);
+		if (useShuffle) {
+			Collections.shuffle(order);
+		}
+		ItemDto first = order.getFirst();
+		startOnRenderer(first);
+
+		shuffle = useShuffle;
+		playlistItems.clear();
+		playlistItems.addAll(songs);
+		playbackOrder.clear();
+		playbackOrder.addAll(order);
+		nextIndex = 0;
+		consume(first);
+		currentTrack = first;
+		publishItems();
+		setTransportState(TransportState.Playing);
+		prepareNext();
+	}
+
+	@Override
+	public synchronized void insertContainer(ContainerItemDto items) {
+		for (ItemDto song : items.items) {
+			if (isPlayable(song) && !playlistItems.contains(song)) {
+				playlistItems.add(song);
+				playbackOrder.add(song);
+			}
+		}
+		refreshAfterInsert();
+		publishItems();
+	}
+
+	@Override
+	public synchronized long insertLast(InsertInput input) {
+		ItemDto song = itemFor(input.Uri, input.Metadata);
+		if (!isPlayable(song)) {
+			throw new IllegalArgumentException("A queue entry requires a playback URI");
+		}
+		playlistItems.add(song);
+		playbackOrder.add(song);
+		refreshAfterInsert();
+		publishItems();
 		return 0;
 	}
 
-	public void removeSongFromPlaylist(ItemDto song) {
-		if (playlistItems.remove(song)) {
-			getEventPublisher().publishEvent(createPlaylistEventObject());
+	@Override
+	public synchronized void insertNext(InsertInput input) {
+		ItemDto song = itemFor(input.Uri, input.Metadata);
+		if (!isPlayable(song)) {
+			throw new IllegalArgumentException("A queue entry requires a playback URI");
 		}
-		updateSongUrls();
-	}
-
-	public void clear() {
-		reset();
-
-		getEventPublisher().publishEvent(createPlaylistEventObject());
-
-		if (log.isInfoEnabled()) {
-			log.info("playlist cleared.");
+		playlistItems.add(song);
+		playbackOrder.add(nextIndex, song);
+		if (isActive()) {
+			prepareNext();
 		}
+		publishItems();
 	}
 
-	private PlaylistChangedEvent createPlaylistEventObject() {
-		RendererPlaylist play = new RendererPlaylist(getDevice().getUDN().getIdentifierString(), getPlaylist());
-		return new PlaylistChangedEvent(play);
+	private static boolean isPlayable(ItemDto song) {
+		return song != null && StringUtils.isNotBlank(song.streamingURL);
 	}
 
-	private Integer peekNextSongIndex() {
-		int peekSongIdx = this.currentSongIdx;
-
-		if (peekSongIdx < playbackItems.size() - 1) {
-			peekSongIdx++;
-		} else {
-			if (state.Repeat) {
-				log.info("repeat playback ...");
-				if (playbackItems.size() > 0) {
-					peekSongIdx = 0;
-				} else {
-					return null;
-				}
-			} else {
-				return null;
-			}
+	private void refreshAfterInsert() {
+		if (shuffle) {
+			Collections.shuffle(playbackOrder.subList(nextIndex, playbackOrder.size()));
 		}
-		return peekSongIdx;
-	}
-
-	private ItemDto peekNextSongItem() {
-		if (peekNextSongIndex() != null) {
-			return playlistItems.get(playbackItems.get(peekNextSongIndex()));
-		} else {
-			return null;
+		if (isActive()) {
+			prepareNext();
 		}
-	}
-
-	/**
-	 * moves the currentSongIndex to next track. No AV Transport Services are
-	 * called here.
-	 * 
-	 * @return current selected track
-	 */
-	public ItemDto moveToNextTrack() {
-
-		Integer nextSongIdx = peekNextSongIndex();
-
-		if (nextSongIdx == null) {
-			log.info("reached end of playlist. stop playing ... ");
-			stop();
-			return null;
-		} else if (nextSongIdx < currentSongIdx) {
-			log.info("reached end of playlist. Start from beginning ... ");
-		}
-
-		currentSongIdx = nextSongIdx;
-		log.info("new current song index is : {}", currentSongIdx);
-
-		log.info("moving to next track : {}", playlistItems.get(currentSongIdx).title);
-
-		return playlistItems.get(currentSongIdx);
-	}
-
-	/**
-	 * 
-	 * @return
-	 */
-	public ItemDto peekNextTrack() {
-		if (playbackItems.peekFirst() != null) {
-			return playlistItems.get(playbackItems.peekFirst());
-		} else {
-			return null;
-		}
-	}
-
-	/**
-	 * If an active playlist song is manually played (by clicking) this song
-	 * will be consumed for this run.
-	 * 
-	 * @param currentSong
-	 */
-	public void consume(ItemDto currentSong) {
-		// Maybe later ... check user experience first.
-	}
-
-	/**
-	 * Removes top song;
-	 */
-	public ItemDto consumeHead() {
-		ItemDto headSong = null;
-		if (!playbackItems.isEmpty()) {
-			headSong = playlistItems.get(playbackItems.removeFirst());
-			String consumedUrl = headSong.streamingURL;
-			oldPlaybackItems.add(consumedUrl);
-			if (playbackItems.isEmpty() && isRepeatPlayback()) {
-				log.info("repeat playback: init playlist and play again ... ");
-				initPlaylist();
-			}
-		}
-		return headSong;
-	}
-
-	public ItemDto getFileDtoFromURI(String newCurrentTrackURI) {
-		for (ItemDto ItemDto : playlistItems) {
-			if (ItemDto.streamingURL.equals(newCurrentTrackURI)) {
-				return ItemDto;
-			}
-		}
-		return null;
-	}
-
-	public boolean isAlreadyPlayedSong(String songUrl) {
-		return oldPlaybackItems.contains(songUrl);
 	}
 
 	@Override
-	public void setShuffle(boolean inp) {
-		setRandomPlayback(inp);
+	public synchronized void setShuffle(boolean value) {
+		if (shuffle != value) {
+			shuffle = value;
+			if (!shuffle) {
+				List<ItemDto> pending = playbackOrder.subList(nextIndex, playbackOrder.size());
+				var remaining = new HashSet<>(pending);
+				pending.clear();
+				playlistItems.stream().filter(remaining::contains).forEach(pending::add);
+			}
+			refreshAfterInsert();
+			publishState();
+		}
 	}
 
 	@Override
-	public void pause() {
-		setPlaylistTransportState(TransportState.Paused);
-		getDevice().getTransportServiceBridge().pause();
-		getEventPublisher().publishEvent(state);
+	public synchronized boolean getShuffle() {
+		return shuffle;
+	}
+
+	@Override
+	public synchronized void setRepeat(boolean value) {
+		repeat = value;
+		if (isActive()) {
+			prepareNext();
+		}
+		publishState();
+	}
+
+	@Override
+	public synchronized boolean getRepeat() {
+		return repeat;
 	}
 
 	@Override
 	public long getTracksMax() {
-		return 16384;
+		return MAX_TRACKS;
 	}
 
 	@Override
-	public boolean getShuffle() {
-		return false;
-	}
-
-	@Override
-	public void deleteAll() {
-		clear();
-	}
-
-	@Override
-	public boolean getRepeat() {
-		return state.Repeat;
-	}
-
-	@Override
-	public void deleteId(long id) {
-		Optional<ItemDto> item = playlistItems.stream().filter(musicItem -> musicItem.objectID.equals(Long.toString(id))).findFirst();
-		if (item.isPresent()) {
-			removeSongFromPlaylist(item.get());
-		}
-	}
-
-	@Override
-	public void play() {
-		device.checkServicesOnline();
-		setPlaylistTransportState(TransportState.Playing);
-
-		ItemDto song = getCurrentTrack();
-		if (song == null) {
-			log.info("cannot play playlist. playlist is empty.");
-			return;
-		}
-
-		if (log.isDebugEnabled()) {
-			log.debug("set first song url  : {}", song.streamingURL);
-			log.debug("set first song meta : {}", song.currentTrackMetadata);
-		}
-
-		getDevice().getAvTransportBridge().setUrl(song.streamingURL, song.currentTrackMetadata);
-		getDevice().getTransportServiceBridge().play();
-		getDevice().setServicesOffline(false);
-
-		setNextSongFromQueue();
-
-		getEventPublisher().publishEvent(state);
-	}
-
-	private void setPlaylistTransportState(TransportState newState) {
-		state.TransportState = newState.name();
-		getEventPublisher().publishEvent(state);
-	}
-
-	/**
-	 * 
-	 * @param song
-	 */
-	private void setNextSongFromQueue() {
-		if (hasNextUriSupport()) {
-			ItemDto nextSong = peekNextSongItem();
-			if (nextSong != null) {
-				nextSongUrl = nextSong.streamingURL;
-				log.info("setting nextUrl to song : {} ", nextSong.title);
-				getDevice().getAvTransportBridge().setNextUrl(nextSong.streamingURL, nextSong.currentTrackMetadata);
-			} else {
-				log.info("playing last song in playlist queue. NextUrl not set.");
+	public synchronized PlaylistState getState() {
+		Long id = 0L;
+		if (currentTrack != null && playlistItems.contains(currentTrack)) {
+			try {
+				id = Long.parseLong(currentTrack.objectID);
+			} catch (NumberFormatException e) {
+				// AVTransport does not assign numeric queue IDs to library items.
 			}
-		} else {
-			log.debug("NO 'setNextUrl' support by device.");
 		}
+		return new PlaylistState(device.getUdnAsString(), MAX_TRACKS, shuffle, repeat, transportState.name(), "", id);
 	}
 
 	@Override
-	public void next() {
-		getDevice().getTransportServiceBridge().next();
-		// moveToNextTrack();
+	public synchronized List<ItemDto> getPlaylistItems() {
+		return List.copyOf(playlistItems);
 	}
 
-	@Override
-	public void setRepeat(boolean repeat) {
-		setRepeatPlayback(repeat);
+	private void setTransportState(TransportState state) {
+		transportState = state;
+		publishState();
+	}
+
+	private void publishState() {
+		device.getEventPublisher().publishEvent(getState());
+	}
+
+	private void publishItems() {
+		device.getEventPublisher().publishEvent(new PlaylistChangedEvent(
+			new RendererPlaylist(device.getUdnAsString(), getPlaylistItems())));
 	}
 
 	@Override
 	public void previous() {
-		log.warn("previous NOT IMPLEMENTED");
+		log.debug("Previous is not implemented for the internal playlist");
 	}
 
 	@Override
-	public void seekId(long id) {
-		log.warn("seekId NOT IMPLEMENTED");
+	public void seekSecondRelative(int seconds) {
+		log.debug("Relative seek is not implemented for the internal playlist");
 	}
 
 	@Override
-	public boolean seekId(String streamUrl) {
-		log.info("seeking to url {} ", streamUrl);
-		Optional<ItemDto> item = playlistItems.stream().filter(musicItem -> musicItem.streamingURL.equals(streamUrl)).findFirst();
-		if (item.isPresent()) {
-			ItemDto dto = item.get();
-			int idxSong = playlistItems.indexOf(dto);
-			log.info("found song with title {} at index {} ", dto.title, idxSong);
-			if (state.Shuffle) {
-				boolean removed = playbackItems.remove(Integer.valueOf(idxSong));
-				if (!removed) {
-					log.warn("playbackIndex couldn't be found for index " + idxSong + " : " + dto);
-					return false;
-				}
-				playbackItems.addFirst(idxSong);
-			} else {
-				log.info("linear play mode. moving to index : " + idxSong);
-				this.currentSongIdx = idxSong-1;
-				moveToNextTrack();
-			}
-			play();
-			return true;
-		}
-		return false;
-	}
-
-	public long insert(ItemDto song) {
-		// TODO : handle inp.AfterId
-		addSongToPlaylist(song);
-		return 0;
-	}
-
-	@Override
-	public void seekSecondRelative(int sec) {
-		log.warn("seekSecondRelative NOT IMPLEMENTED");
-	}
-
-	@Override
-	public void seekSecondAbsolute(long sec) {
-		log.warn("seekSecondAbsolute NOT IMPLEMENTED");
-	}
-
-	@Override
-	public PlaylistState getState() {
-		return state;
-	}
-
-	@Override
-	public List<ItemDto> getPlaylistItems() {
-		return playlistItems;
-	}
-
-	@Override
-	public void stop() {
-		log.info("stop playing playlist ...");
-		setPlaylistTransportState(TransportState.Stopped);
-		getDevice().getTransportServiceBridge().stop();
-		getEventPublisher().publishEvent(state);
-	}
-
-	@Override
-	public void insertContainer(ContainerItemDto items) {
-		addAllSongToPlaylist(items.items);
-	}
-
-	@Override
-	public long insertLast(InsertInput inp) {
-		ItemDto song = getDtoBuilder().extractXmlAsMusicItem(inp.Metadata);
-		song.streamingURL = inp.Uri;
-		song.currentTrackMetadata = inp.Metadata;
-
-		insert(song);
-		// TODO return actual position
-		return 0;
-	}
-
-	@Override
-	public void insertAndPlayContainer(ContainerItemDto items) {
-		reset();
-		log.info("inserting container {} to current playlist. Container has {} entries.", items.currentContainer.title,
-			items.items.size());
-		insertContainer(items);
-		try {
-			Thread.sleep(200);
-		} catch (InterruptedException e) {
-			log.warn("interrupted ... ", e);
-		}
-		play();
-	}
-	
-	@Override
-	synchronized public void insertNext(InsertInput inp) {
-		ItemDto song = getDtoBuilder().extractXmlAsMusicItem(inp.Metadata);
-		song.streamingURL = inp.Uri;
-		song.currentTrackMetadata = inp.Metadata;
-		int nextsongIndex = currentSongIdx +1;
-		log.info("adding at song at next position {} : {}", nextsongIndex, song.title);
-		playlistItems.add(song);
-		playbackItems.add(nextsongIndex, playlistItems.indexOf(song));
+	public void seekSecondAbsolute(long seconds) {
+		log.debug("Absolute seek is not implemented for the internal playlist");
 	}
 }
