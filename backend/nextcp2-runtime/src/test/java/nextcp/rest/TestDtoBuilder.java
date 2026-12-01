@@ -4,6 +4,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.net.URI;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import org.jupnp.support.contentdirectory.DIDLParser;
 import org.junit.jupiter.api.Test;
 import org.jupnp.support.model.DIDLAttribute;
 import org.jupnp.support.model.DIDLObject.Property;
@@ -136,6 +140,93 @@ public class TestDtoBuilder
         // A server that does not even announce an audio content format still yields the flag.
         item = db.extractXmlAsMusicItem(radioEntry("http-get:*:application/octet-stream:*"));
         assertTrue(item.audioFormat.isStreaming);
+    }
+
+    @Test
+    public void testPrefersUmsAutoConsistentlyAndKeepsCachedResources() throws Exception
+    {
+        DtoBuilder builder = new DtoBuilder();
+        String base = "http://ums:5001/ums/media/controller/123/variant/";
+        MusicTrack track = new MusicTrack("123", "0", "Track", "Artist", "Album", "Artist");
+        track.addResource(resource("audio/flac", base + "original/song.flac"));
+        track.addResource(resource("audio/mpeg", base + "mp3/song.flac.mp3"));
+        track.addResource(resource("audio/L16;rate=48000;channels=2", base + "lpcm/song.flac.pcm"));
+        Res auto = resource("*", base + "auto/song.flac");
+        auto.setDuration("0:03:20.000");
+        track.addResource(auto);
+        track.addResource(resource("image/jpeg", "http://ums/cover.jpg"));
+        List<Res> original = new ArrayList<>(track.getResources());
+
+        for (int order = 0; order < 2; order++)
+        {
+            ItemDto dto = builder.buildItemDto(track, "server");
+            assertEquals(auto.getValue(), dto.streamingURL);
+            assertEquals(auto.getValue(), builder.readStreamingUrl(track));
+            assertEquals("Auto", dto.audioFormat.contentFormat);
+            assertEquals(Long.valueOf(200), dto.audioFormat.durationInSeconds);
+            assertNull(dto.audioFormat.sampleFrequency);
+            assertNull(dto.audioFormat.nrAudioChannels);
+            assertNull(dto.audioFormat.bitrate);
+            assertNull(dto.audioFormat.size);
+            var metadata = new DIDLParser().parse(dto.currentTrackMetadata).getItems().get(0);
+            assertEquals(1, metadata.getResources().size());
+            assertEquals(auto.getValue(), metadata.getResources().get(0).getValue());
+            assertEquals("*", metadata.getResources().get(0).getProtocolInfo().getContentFormat());
+            assertEquals(track.getClazz().getValue(), metadata.getClazz().getValue());
+            assertEquals(original.size(), track.getResources().size());
+            assertTrue(track.getResources().containsAll(original));
+            Collections.reverse(track.getResources());
+        }
+    }
+
+    @Test
+    public void testWithoutAutoUsesTheFirstNonemptyAudioForUrlAndFormat()
+    {
+        DtoBuilder builder = new DtoBuilder();
+        MusicTrack track = new MusicTrack();
+        track.addResource(resource("image/jpeg", "http://server/cover.jpg"));
+        track.addResource(resource("audio/mpeg", ""));
+        Res flac = resource("audio/flac", "http://server/original.flac");
+        flac.setSampleFrequency(96000L);
+        track.addResource(flac);
+        track.addResource(resource("audio/mpeg", "http://server/output.mp3"));
+        ItemDto dto = builder.buildItemDto(track, "server");
+        assertEquals(flac.getValue(), dto.streamingURL);
+        assertEquals(flac.getValue(), builder.readStreamingUrl(track));
+        assertEquals("audio/flac", dto.audioFormat.contentFormat);
+        assertEquals(Long.valueOf(96000), dto.audioFormat.sampleFrequency);
+    }
+
+    @Test
+    public void testGenericAndMisleadingUrlsDoNotOverrideAudio()
+    {
+        DtoBuilder builder = new DtoBuilder();
+        MusicTrack track = new MusicTrack();
+        track.addResource(resource("*", "http://other/file?path=/ums/media/cp/123/variant/auto/song"));
+        track.addResource(resource("*", "http://other/variant/auto/song"));
+        track.addResource(resource("*", "invalid URI /ums/media/cp/123/variant/auto/song"));
+        track.addResource(resource("audio/mpeg", "http://server/song.mp3"));
+        assertEquals("http://server/song.mp3", builder.readStreamingUrl(track));
+    }
+
+    @Test
+    public void testAutoRadioKeepsItsLiveFlag()
+    {
+        DtoBuilder builder = new DtoBuilder();
+        String xml = radioEntry("http-get:*:*:*").replace("http://radio.example/stream/piano",
+                "http://ums:5001/ums/media/cp/123/variant/auto/radio");
+        ItemDto dto = builder.extractXmlAsMusicItem(xml);
+        assertTrue(dto.streamingURL.contains("/variant/auto/"));
+        assertEquals("Auto", dto.audioFormat.contentFormat);
+        assertTrue(dto.audioFormat.isStreaming);
+    }
+
+    private Res resource(String mime, String url)
+    {
+        Res resource = new Res();
+        resource.setProtocolInfo(new ProtocolInfo("http-get:*:" + mime + ":*"));
+        resource.setValue(url);
+        return resource;
     }
 
     private String radioEntry(String protocolInfo)

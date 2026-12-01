@@ -1,6 +1,7 @@
 package nextcp.rest;
 
 import java.net.MalformedURLException;
+import java.net.URI;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -67,6 +68,8 @@ public class DtoBuilder
 
     /** Both spellings of the HLS playlist media type carry it: application/x-mpegURL, application/vnd.apple.mpegURL. */
     private static final String HLS_CONTENT_FORMAT_MARKER = "mpegurl";
+
+    private static final Pattern UMS_AUTO_RESOURCE = Pattern.compile("/ums/media/[^/]+/[^/]+/variant/auto/[^/]+$");
 
     private SimpleDateFormat dispParse = new SimpleDateFormat("HH:mm:ss.SSS Z");
 
@@ -644,20 +647,13 @@ public class DtoBuilder
 
     private void extractAudioFormat(Item item, ItemDto itemDto)
     {
-        for (Res res : item.getResources())
-        {
-        	// TODO pick best "res" for streaming !!!
+        selectStreamingResource(item).ifPresent(res -> {
             AudioFormat format = extractAudioFormatFromResourceField(res);
             if (format != null)
             {
                 itemDto.audioFormat = format;
             }
-            String url = res.getValue();
-            if (!StringUtils.isBlank(url) && isAudioResource(res))
-            {
-                itemDto.streamingURL = url;
-            }
-        }
+        });
         markLiveBroadcast(itemDto);
     }
 
@@ -679,29 +675,58 @@ public class DtoBuilder
 
     public String readStreamingUrl(Item item)
     {
-        Optional<Res> resUrl = item.getResources().stream().filter(res -> isAudioResource(res)).findFirst();
-        if (resUrl.isPresent())
+        Optional<Res> selected = selectStreamingResource(item);
+        if (selected.isPresent())
         {
-            return resUrl.get().getValue();
+            Res resource = selected.get();
+            if (!isAudioResource(resource) && !isUmsAutoResource(resource))
+            {
+                log.debug("No audio resource declared for item '{}'; using its first resource (content format: {})",
+                        item.getTitle(), contentFormatOf(resource));
+            }
+            return resource.getValue();
         }
-
-        // Nothing the server declared as audio. Web radio entries of a server side playlist regularly
-        // announce something generic like application/octet-stream, and giving up here left the item
-        // without a stream URL - which the UI can only answer by doing nothing at all. The item is an
-        // audio item by its upnp:class, so its first resource is the audio; log what had to be
-        // accepted, because a wrong guess here is worth seeing.
-        Optional<Res> fallback = item.getResources().stream()
-                .filter(res -> StringUtils.isNotBlank(res.getValue()))
-                .findFirst();
-        if (fallback.isPresent())
-        {
-            log.info("no resource declared as audio for item '{}'; using its first resource instead (content format: {})",
-                    item.getTitle(), contentFormatOf(fallback.get()));
-            return fallback.get().getValue();
-        }
-
-        log.debug(String.format("Empty URL for item : %s ", item.getTitle()));
+        log.debug("Empty URL for item: {}", item.getTitle());
         return "";
+    }
+
+    /**
+     * Use one resource for the URL, displayed format and playback metadata. 
+     */
+    private Optional<Res> selectStreamingResource(Item item)
+    {
+        List<Res> resources = item.getResources().stream()
+                .filter(res -> StringUtils.isNotBlank(res.getValue()))
+                .toList();
+        Optional<Res> automatic = resources.stream().filter(this::isUmsAutoResource).findFirst();
+        if (automatic.isPresent())
+        {
+            return automatic;
+        }
+        Optional<Res> audio = resources.stream().filter(this::isAudioResource).findFirst();
+        return audio.isPresent() ? audio : resources.stream().findFirst();
+    }
+
+    /**
+     * Auto has no fixed output MIME type; only the explicit UMS media route identifies it.
+     */
+    private boolean isUmsAutoResource(Res resource)
+    {
+        if (resource.getProtocolInfo() == null || !"http-get".equals(resource.getProtocolInfo().getProtocol().toString()) ||
+                !"*".equals(contentFormatOf(resource)) || StringUtils.isBlank(resource.getValue()))
+        {
+            return false;
+        }
+        try
+        {
+            URI uri = URI.create(resource.getValue());
+            return ("http".equalsIgnoreCase(uri.getScheme()) || "https".equalsIgnoreCase(uri.getScheme())) &&
+                    uri.getRawPath() != null && UMS_AUTO_RESOURCE.matcher(uri.getRawPath()).find();
+        }
+        catch (IllegalArgumentException e)
+        {
+            return false;
+        }
     }
 
     /**
@@ -758,11 +783,20 @@ public class DtoBuilder
 
     public String generateMetadataFromItem(AudioItem item)
     {
-    	if (StringUtils.isBlank(item.getId())) {
-    		return "";
-    	}
+        if (StringUtils.isBlank(item.getId()))
+        {
+            return "";
+        }
         DIDLContent c = new DIDLContent();
-        c.addItem(item);
+        Item metadataItem = item;
+        Optional<Res> selected = selectStreamingResource(item);
+        if (selected.isPresent() && isUmsAutoResource(selected.get()))
+        {
+            // Keep the cached browse item intact. A renderer must receive only the chosen output.
+            metadataItem = new AudioItem(item);
+            metadataItem.setResources(new ArrayList<>(List.of(selected.get())));
+        }
+        c.addItem(metadataItem);
         try
         {
             return didlParser.generate(c, false);
@@ -777,37 +811,40 @@ public class DtoBuilder
     AudioFormat extractAudioFormatFromResourceField(Res res)
     {
         AudioFormat af = null;
-        if (res.getProtocolInfo() != null && res.getProtocolInfo().getContentFormat().startsWith("audio")) {
-	        af = new AudioFormat();
-	        af.bitrate = res.getBitrate();
-	        af.bitsPerSample = res.getBitsPerSample();
-	        af.nrAudioChannels = res.getNrAudioChannels();
-	        af.sampleFrequency = res.getSampleFrequency();
-	        af.durationDisp = res.getDuration();
-	        af.size = res.getSize();
-	        if (af.size != null) {
-	        	if (af.size <= 1 || af.size > Integer.MAX_VALUE) {
-	        		af.isStreaming = true;
-	        	} else {
-	        		af.isStreaming = false;
-	        	}
-	        }
-	        if (res.getProtocolInfo() != null)
-	        {
-	            af.contentFormat = res.getProtocolInfo().getContentFormat();
-	        }
-	        try
-	        {
-	            if (!StringUtils.isBlank(af.durationDisp))
-	            {
-	                String s = normalizeDuration(res.getDuration());
-	                af.durationInSeconds = dispParse.parse(s).getTime() / 1000;
-	            }
-	        }
-	        catch (Exception e)
-	        {
-	            log.warn("cannot parse duration : " + e.getMessage());
-	        }
+        if (res.getProtocolInfo() != null &&
+                (StringUtils.startsWith(contentFormatOf(res), "audio") || isUmsAutoResource(res)))
+        {
+            af = new AudioFormat();
+            af.bitrate = res.getBitrate();
+            af.bitsPerSample = res.getBitsPerSample();
+            af.nrAudioChannels = res.getNrAudioChannels();
+            af.sampleFrequency = res.getSampleFrequency();
+            af.durationDisp = res.getDuration();
+            af.size = res.getSize();
+            if (af.size != null)
+            {
+                if (af.size <= 1 || af.size > Integer.MAX_VALUE)
+                {
+                    af.isStreaming = true;
+                }
+                else
+                {
+                    af.isStreaming = false;
+                }
+            }
+            af.contentFormat = isUmsAutoResource(res) ? "Auto" : res.getProtocolInfo().getContentFormat();
+            try
+            {
+                if (!StringUtils.isBlank(af.durationDisp))
+                {
+                    String duration = normalizeDuration(res.getDuration());
+                    af.durationInSeconds = dispParse.parse(duration).getTime() / 1000;
+                }
+            }
+            catch (Exception e)
+            {
+                log.warn("cannot parse duration : " + e.getMessage());
+            }
         }
         return af;
     }
