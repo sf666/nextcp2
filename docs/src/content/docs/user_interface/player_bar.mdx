@@ -12,6 +12,10 @@ where the music is played — the media renderer, the media server, power and vo
 
 <Image src={playerBar} alt="Player bar with now playing information, transport controls and output buttons" class="" />
 
+## On phones
+
+The compact player bar shows the current track and a **Play / Pause** button. Tap the track area or the up arrow to open **Now Playing**, where you can seek, skip tracks, toggle shuffle and repeat, select the renderer or media server, and adjust volume. Use the down arrow to close it. When track actions are available, the three-dot menu opens them.
+
 ## Now playing
 
 The left part shows the track currently playing on the selected player.
@@ -80,14 +84,18 @@ Playback is started exactly as with a hardware renderer:
 
 Differences to a UPnP renderer:
 
-- The queue is **local to the browser**. There is no server-side (OpenHome) playlist, so the
-  [Media Player Queue](/nextcp2/user_interface/player_queue/) page and the server playlist functions do not apply to
-  *This Device*.
+- The playback queue is local to the browser. The [Media Player Queue](/nextcp2/user_interface/player_queue/) page is for UPnP renderers. You can still edit [server-side playlists](/nextcp2/user_interface/music_library/#server-side-playlists) on a compatible media server.
 - The [Radio](/nextcp2/user_interface/radio/) page shows only your own stations from the nextCP/2 configuration;
   stations offered by a renderer are not available.
 - Volume and mute affect this browser tab only, not any hardware device.
 - Playback ends when the tab is closed. Every browser has its own independent player, so several devices can play
   different music at the same time.
+
+### Play audio over AirPlay
+
+In Safari on a compatible Apple device, open the player bar's renderer selector, choose **AirPlay …**, and pick a speaker or receiver in the system menu. On phones, tap the track area first to reveal the renderer selector.
+
+NextCP/2 uses the browser player for audio and keeps its queue and playback controls. To switch back to local audio, choose **This Device** in the renderer selector and pick your Apple device in the system menu if it opens.
 
 ### Formats and transcoding
 
@@ -120,6 +128,4 @@ full screen player over the UI. <kbd>Esc</kbd> or the close button ends it, and 
 left alone — video is not queued, one item plays at a time.
 
 The stream is delivered as HLS through the same proxy, which is what makes seeking in a video the
-media server transcodes on the fly possible. Safari plays HLS itself, every other browser through the
-bundled `hls.js`. Asking for that rendition relies on the way UMS names its transcoded streams, so
-video in the browser needs UMS (version 16 or newer) as media server.
+media server transcodes on the fly possible. The video player loads when you open a video and uses native HLS where available, or loads `hls.js` as needed. Video in the browser requires UMS 16 or newer.

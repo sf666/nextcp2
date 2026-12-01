@@ -34,13 +34,13 @@ The **Music Library** serves as the main entry point to your entire music collec
 </div>
 
 
-As you navigate through folders, the layout adapts based on the type of content being displayed. **Folders** are labeled with their names. **Playlists, images, radio stations and videos** are additionally highlighted for easier recognition — each kind gets its own section with its own heading and count.
-
-You can also filter the displayed content by entering text into the **Search in this page** box.
+As you browse, the page groups entries such as albums, folders, playlists, tracks, web radio and videos. Each section shows an entry count. In a long listing, use **Back to top** below the browse header to return to the start.
 
 A listing keeps itself up to date: if the media server reports a change — a file added to the folder,
 a cover that was just updated, a rating written from another browser — only the entries that actually
 changed are replaced, so the page does not jump while you are reading it.
+
+Large listings show the first entries while the rest load in the background. With the default page size, UMS uses larger follow-up requests. Cover art loads as you scroll, and filters include entries outside the visible part of the list.
 
 
 ## Browse header
@@ -81,8 +81,7 @@ and the filters on the right. Scrolling down collapses it into a slim sticky bar
     </table>
 </div>
 
-The **like** button (heart) is not part of this bar — it sits next to the album title in the header and only appears if
-the album is identified by a MusicBrainz Release ID (all tracks must belong to the same release).
+The heart next to an album title is available when the tracks in the folder share a MusicBrainz Release ID. You can also use the heart on an album tile with a media server that supports album likes. See [My Albums](/nextcp2/user_interface/my_albums/).
 
 ### Folder options
 
@@ -106,11 +105,15 @@ without entering it first. Only the rows that make sense for that container are 
             </tr>
             <tr class="bg-white border-b dark:bg-gray-800 dark:border-gray-700 border-gray-200">
                 <td scope="row" class="px-6 py-4 font-medium text-gray-900 whitespace-nowrap dark:text-white">Add to playlist</td>
-                <td class="px-6 py-4">Adds the tracks of this container to a server side playlist.</td>
+                <td class="px-6 py-4">Adds a link to this folder, album or playlist to a server-side playlist, when supported by the media server.</td>
+            </tr>
+            <tr class="bg-white border-b dark:bg-gray-800 dark:border-gray-700 border-gray-200">
+                <td scope="row" class="px-6 py-4 font-medium text-gray-900 whitespace-nowrap dark:text-white">Remove from playlist</td>
+                <td class="px-6 py-4">Removes a linked folder, album or playlist from the playlist you are browsing.</td>
             </tr>
             <tr class="bg-white border-b dark:bg-gray-800 dark:border-gray-700 border-gray-200">
                 <td scope="row" class="px-6 py-4 font-medium text-gray-900 whitespace-nowrap dark:text-white">Update album art</td>
-                <td class="px-6 py-4">Replaces the cover of this container with the image behind the URL you enter. The listing picks up the new cover right away.</td>
+                <td class="px-6 py-4">Replaces the cover using an image URL or a file from your device. See <a href="#update-album-art">Update album art</a>.</td>
             </tr>
             <tr class="bg-white border-b dark:bg-gray-800 dark:border-gray-700 border-gray-200">
                 <td scope="row" class="px-6 py-4 font-medium text-gray-900 whitespace-nowrap dark:text-white">Add radio station</td>
@@ -130,11 +133,9 @@ without entering it first. Only the rows that make sense for that container are 
 
 ### Filters
 
-The right side of the header narrows down what the page shows. The filters apply to everything on the current page —
-folders, playlists, albums and tracks — and they are combined: an item has to pass all of them to stay visible. The
-section headings count what is left, and **PLAY** / **SHUFFLE** send exactly the tracks the filtered list shows, so a
-filtered page plays as it reads. A filter that is in use is highlighted; clicking the <span class="material-symbols-outlined">close</span>
-icon resets it. Only the filters that make sense for the current page are displayed.
+When a folder or playlist contains multiple types of content, the buttons below the browse header let you show one type, such as **Tracks**, **Web radio** or **Videos**. Choose **All** to show every type again.
+
+The header's **Filter** field matches titles, including videos and other items in a mixed folder. **Genres** and **Rating** apply to audio entries and containers. These filters combine with the selected type, and section headings show how many entries match. **PLAY** and **SHUFFLE** use the audio entries in the filtered view. Use the clear button next to an active filter to reset it.
 
 <div class="relative overflow-x-auto">
     <table class="w-full text-sm text-left rtl:text-right text-gray-500 dark:text-gray-400">
@@ -147,7 +148,7 @@ icon resets it. Only the filters that make sense for the current page are displa
         <tbody>
             <tr class="bg-white border-b dark:bg-gray-800 dark:border-gray-700 border-gray-200">
                 <td scope="row" class="px-6 py-4 font-medium text-gray-900 whitespace-nowrap dark:text-white">FILTER</td>
-                <td class="px-6 py-4">Free text search across the titles of the current page (case insensitive, matches anywhere in the title). Nothing is requested from the server — only the displayed content is narrowed down.</td>
+                <td class="px-6 py-4">Matches text anywhere in the titles of the current listing, ignoring case. For a library-wide search, use <a href="#upnp-search">Global Search</a>.</td>
             </tr>
             <tr class="bg-white border-b dark:bg-gray-800 dark:border-gray-700 border-gray-200">
                 <td scope="row" class="px-6 py-4 font-medium text-gray-900 whitespace-nowrap dark:text-white">GENRES</td>
@@ -159,13 +160,15 @@ icon resets it. Only the filters that make sense for the current page are displa
             </tr>
             <tr class="bg-white border-b dark:bg-gray-800 dark:border-gray-700 border-gray-200">
                 <td scope="row" class="px-6 py-4 font-medium text-gray-900 whitespace-nowrap dark:text-white">SORT</td>
-                <td class="px-6 py-4">Orders album tiles by <code>Album Title</code>, <code>Album Artist</code> or <code>Genre</code>; <code>None</code> keeps the order delivered by the media server. Appears only on pages that contain albums.</td>
+                <td class="px-6 py-4">Sorts album tiles by <code>Album Title</code>, <code>Album Artist</code> or <code>Genre</code>, including albums with multiple genre tags. Choose <code>None</code> to use the media server's order.</td>
             </tr>
         </tbody>
     </table>
 </div>
 
 ## Server Side Playlists
+
+Server-side playlists are `.m3u` or `.m3u8` files managed by the media server. Editing them requires a compatible server such as UMS 16 with the Extended API. For playback controls on the selected renderer, see [Media Player Queue](/nextcp2/user_interface/player_queue/).
 
 ### MY PLAYLISTS in the sidebar
 
@@ -188,22 +191,17 @@ offers it. The device details dialog shows what your server can be searched on, 
 
 ### Create Server Side Playlist
 
-To create a server-side playlist, first navigate to the folder where you want the playlist to reside. Next, click the three-dot menu located next to **MY PLAYLISTS**. A dialog box will appear where you can enter the name for your new playlist and confirm your choice.
+Open the folder where you want to save the playlist. Click the three-dot menu next to **MY PLAYLISTS**, choose **create playlist**, and enter a name. To pin it to the sidebar, open its options and choose **Like playlist**.
 
-<div class="flex items-center p-4 mb-4 text-sm text-blue-800 border border-blue-300 rounded-lg bg-blue-50 dark:bg-gray-800 dark:text-blue-400 dark:border-blue-800" role="alert">
-  <svg class="shrink-0 inline w-4 h-4" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" fill="currentColor" viewBox="0 0 20 20">
-    <path d="M10 .5a9.5 9.5 0 1 0 9.5 9.5A9.51 9.51 0 0 0 10 .5ZM9.5 4a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3ZM12 15H8a1 1 0 0 1 0-2h1v-3H8a1 1 0 0 1 0-2h2a1 1 0 0 1 1 1v4h1a1 1 0 0 1 0 2Z"/>
-  </svg>
-  <span class="sr-only">Info</span>
-  <div class="ps-6">
-    If you create the playlist inside the configured **MY PLAYLISTS** folder, it will automatically appear in the Quick Access sidebar.
-  </div>
-</div>
+<span id="add-songs-to-server-side-playlist"></span>
 
+### Add entries to a server-side playlist
 
-### Add songs to Server Side Playlist
+Open the three-dot menu for a track or video, choose **Add to playlist**, and choose the destination. The same action can add a folder, album or playlist as a link. Adding an artist from quick search requires a UMS build that can store references to its database entries. If the media server cannot store a link to an album or folder, you can still add its tracks individually.
 
-To add a song to a server side playlist, navigate to the desired song, click on the three dots to open the song options dialog, then select **Add to playlist** and select the desired playlist.
+### Remove entries from a server-side playlist
+
+Open the playlist that contains the entry. Use its three-dot menu and choose **Delete from playlist** for a track, video or other media item, or **Remove from playlist** for a linked folder, album or playlist. Confirm to remove the entry from this playlist. The original media or linked container stays on the server.
 
 ### Delete Server Side Playlist
 
@@ -211,14 +209,14 @@ Click the three-dot menu next to **MY PLAYLISTS** to open the options dialog. Sw
 
 ### Example usage
 
-<video src="/nextcp2/anim/playlist_create_add.mp4" poster="/nextcp2/anim/playlist_create_add.poster.webp"
+<video src="/nextcp2/anim/playlist_create_add.mp4"
        autoplay loop muted playsinline controls preload="metadata"
        class="block w-full h-auto my-4 rounded-lg" aria-label="Creating a server side playlist, adding and removing songs, deleting it again"></video>
 
 The animation shows how to create a new playlist. After creating it, two songs are added, one of them is removed again, and finally the playlist itself is deleted. To keep a playlist within reach, like it — it then shows up under **MY PLAYLISTS** in the sidebar.
 
 :::note
-The clip was recorded with an earlier version, which put the playlists of one configured folder into the sidebar. Creating, filling and deleting a playlist still works exactly as shown.
+The clip shows an earlier version of the sidebar. In current versions, use **Like playlist** to add it to **MY PLAYLISTS**.
 :::
 
 ## View templates
@@ -229,9 +227,9 @@ The clip was recorded with an earlier version, which put the playlists of one co
 
 When browsing a container that contains only tracks from the same album, the interface switches to a track-based display.  
 
-Clicking on a track title will immediately play that track rather than adding it to the current playlist.  
+Clicking a track title plays it immediately. See [how this affects a NextCP/2-managed queue](/nextcp2/user_interface/player_queue/#playing-a-track-immediately).
 
-If the album is identified by a **MusicBrainz Release ID**, the like/dislike feature (heart icon) becomes available. Albums you mark as liked can then be quickly accessed from the **My Albums** section in the sidebar.
+If the tracks share a **MusicBrainz Release ID**, use the heart next to the album title to like or unlike the album. Liked albums appear under **My Albums** in the sidebar.
 
 Songs can be rated from **1 to 5 stars** by clicking on the desired star icon. If a MusicBrainz user account is configured in the **App Settings**, your ratings can be submitted directly to [MusicBrainz.org](https://www.musicbrainz.org).
 
@@ -252,14 +250,13 @@ When browsing server-based playlists, the display automatically switches to a tr
 
 Video items are listed in a **Videos** section of their own. Clicking one hands it to the selected
 player: a UPnP renderer that can show video plays it, and with **This Device** selected it opens in a
-full screen player inside the browser tab — see
-[Video in the browser](/nextcp2/user_interface/player_bar/#video-in-the-browser).
+full-screen player inside the browser tab. Use the video tile's three-dot menu for server actions such as adding it to a playlist or updating its cover. See [Video in the browser](/nextcp2/user_interface/player_bar/#video-in-the-browser).
 
 ## Song Options
 
 <Image src={imgSO} class="shrink-0" style="width:100%;max-width:19rem;height:auto" alt="" />
 
-Clicking the three-dot menu next to a song opens the **Song Options** dialog. Where you can choose between server side actions and media player actions.
+Open the three-dot menu next to a track, video or other playlist item. The available actions depend on the item, the selected media server and the current view. With a compatible media server, the menu can also show star ratings and cover controls for videos and other items.
 
 
 export const Bullets = ({children, title}) => (
@@ -276,16 +273,14 @@ export const Bullets = ({children, title}) => (
     <li>Delete from playlist</li>
 </Bullets>
 
-Both actions will be executed on the server side, so the changes will be reflected in the playlist file itself. The playlist has to be a `m3u` or `m3u8` file.
-
-Removing songs can only be done, if the current view displays a playlist file.
+Both actions update the playlist file on the media server. **Delete from playlist** appears for entries in the playlist you are browsing. See [server-side playlists](#server-side-playlists).
 
 <Bullets title="Player playlist actions">
     <li>Play next</li>
     <li>Add to queue</li>
 </Bullets>
 
-When the current media player is in **playlist mode**, selecting **Play next** will add the song to the playback queue in the next position, while **Add to queue** will place the song at the end of the current renderer playlist. If the media player is **not in playlist mode**, the selected song will play immediately, regardless of which action is chosen.
+These actions use the selected player's playback queue. See [Media Player Queue](/nextcp2/user_interface/player_queue/).
 
 
 <Bullets title="Other server actions">
@@ -293,23 +288,21 @@ When the current media player is in **playlist mode**, selecting **Play next** w
     <li>Update album art</li>
 </Bullets>
 
-You can `download` a resource, or `Update album art` on the server side.
+### Update album art
 
-<Bullets title="Live title of this station">
-    <li>Detect automatically</li>
-    <li>Artist &ndash; Title</li>
-    <li>Title &ndash; Station</li>
-</Bullets>
+Open the options for a folder, album, playlist or media item and choose **Update album art**. Enter an **Image URL** or select **Choose image…** to upload a JPEG or PNG of up to 10 MiB. Click **Update** to save the cover to the media server. The library listing refreshes when the server reports the change.
+
+### Live title of this station
 
 Web radio entries carry one more group. Stations announce the running track as a single line of text
 (ICY metadata), and they do not agree on what that line contains: most send `Artist - Title`, some
-send `Track - Station`. **Detect automatically** lets the media server guess; if a station is
-consistently shown the wrong way round, pin the order here. The setting belongs to the station and is
+send `Track - Station`. **Detect automatically** lets the media server guess the order. If a station
+consistently shows the wrong order, choose **Artist – Title** or **Title – Station**. The setting belongs to the station and is
 stored with it on the media server, so it applies to every renderer and every browser.
 
 ## UPnP Search
 
-<video src="/nextcp2/anim/search.mp4" poster="/nextcp2/anim/search.poster.webp"
+<video src="/nextcp2/anim/search.mp4"
        autoplay loop muted playsinline controls preload="metadata"
        class="block w-full h-auto my-4 rounded-lg" aria-label="Searching the whole library from the global search box"></video>
 
@@ -321,10 +314,10 @@ Searching and searching *on ratings* are two different capabilities: the **MY PL
 second one and stays empty without it, even on a server whose global search works. See
 [What depends on the media server](/nextcp2/overview/overview/#what-depends-on-the-media-server).
 
-Clicking on a song item will play that song immediately. Clicking on any other item will navigate into that content.
+Select a track to play it, or select an album, artist or playlist to open it. Use the three-dot menu beside an album, artist or playlist in the quick-search dropdown to access its available actions, including **Add to playlist** on compatible servers.
 
 The dropdown shows the first hits per kind. **show all (N)** next to a group turns the query into a
 full result page — a page like any other browse page, with the same control buttons and filters, so
 the hits can be played, shuffled, sorted or narrowed down further. The result page carries a bar with
 every kind of hit the query has (*Albums*, *Tracks*, *Artists*, *Playlists*) and their counts, so
-switching from albums to tracks is one click instead of searching again.
+switching from albums to tracks is one click. Track results display individual track covers, including a single match or several matches from the same album.

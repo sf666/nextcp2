@@ -6,19 +6,25 @@ order: 3
 Shows the queue of the currently active media player. NextCP/2 supports native OpenHome playlists as
 well as a self managed queue for regular UPnP devices without internal playlist support.
 
-The line under the title says what is queued, how long it runs and where it plays — for example
-*12 tracks, 48 min on Living Room*.
+The line under the title shows the number of tracks, the total playing time and the selected renderer. Covers load as you scroll through long queues.
 
 ## The list
 
 Every row carries its position in the queue, the cover, title and artist — album, the quality badge of
 the track and its playing time. Pointing at a row turns the position into a
-<span class="material-symbols-outlined">play_arrow</span>: click anywhere on the row to start there,
-and playback continues with the following tracks. The track that is playing is highlighted and shows
+<span class="material-symbols-outlined">play_arrow</span>. Click the row to play that track.
+The track that is playing is highlighted and shows
 a <span class="material-symbols-outlined">graphic_eq</span> instead of its number.
 
 The <span class="material-symbols-outlined">close</span> button at the end of a row takes that single
 track out of the queue without changing what is playing.
+
+## Playing a track immediately
+
+On UPnP AVTransport renderers without an OpenHome Playlist service, NextCP/2 manages the queue. If you select a track while that queue is playing, it starts immediately.
+
+- If the track is already in the queue, it counts as played for the current pass. Playback continues with the remaining tracks in their existing order.
+- If you pick a track outside the queue, it plays once and the queue then resumes in its existing order.
 
 ## Actions
 

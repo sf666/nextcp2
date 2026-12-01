@@ -22,8 +22,7 @@ renderer offers belong to that device and cannot be played elsewhere.
 Stations announce the track they are playing as a line of text in the stream (ICY metadata). nextCP/2
 shows it wherever the track is displayed — player bar, *Now Listening*, the listing itself — and it
 does so even if the renderer does not read that metadata itself: the media server listens to the
-stream and pushes every change to the UI. The station name moves to the album line so it stays
-visible.
+stream and sends updates to the UI. When the connection resumes or updates stop arriving, NextCP/2 checks the current title and artwork again. The station name stays visible on the album line.
 
 Stations do not agree on what that line contains — most send `Artist - Title`, some send
 `Track - Station`. If a station is consistently shown the wrong way round, pin the order in its

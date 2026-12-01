@@ -53,6 +53,7 @@ export default defineConfig({
 		sidebar: [
 			{ label: 'Overview', items: [ 
 				'overview/overview',
+				'overview/whats_new',
 				'overview/issue',
 			]},
 			{ label: 'Installation', items: [

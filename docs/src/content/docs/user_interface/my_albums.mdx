@@ -7,6 +7,8 @@ import { Image } from 'astro:assets';
 import myAlbum from './img/my_album.png';
 
 
-Your liked albums are being displayed here. This requires UMS as media renderer.
+**My Albums** in the sidebar lists the albums you have liked on the selected media server. It requires UMS with support for album likes.
 
-<Image src={myAlbum} alt="" class="" />
+Click the heart on an album tile to like or unlike the album without opening it. When you unlike an album in **My Albums**, its tile disappears from the list automatically. You can also use the heart in the header of an album whose tracks share a MusicBrainz Release ID.
+
+<Image src={myAlbum} alt="Album tiles in My Albums" class="" />
