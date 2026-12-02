@@ -70,6 +70,8 @@ public class DtoBuilder
     private static final String HLS_CONTENT_FORMAT_MARKER = "mpegurl";
 
     private static final Pattern UMS_AUTO_RESOURCE = Pattern.compile("/ums/media/[^/]+/[^/]+/variant/auto/[^/]+$");
+    private static final Pattern UMS_ORIGINAL_RESOURCE = Pattern.compile("/ums/media/[^/]+/[^/]+/variant/original/[^/]+$");
+    private static final String AUDIO_BROADCAST_CLASS = "object.item.audioItem.audioBroadcast";
 
     private SimpleDateFormat dispParse = new SimpleDateFormat("HH:mm:ss.SSS Z");
 
@@ -659,7 +661,7 @@ public class DtoBuilder
 
     private void markLiveBroadcast(ItemDto itemDto)
     {
-        if (!StringUtils.startsWith(itemDto.objectClass, "object.item.audioItem.audioBroadcast"))
+        if (!StringUtils.startsWith(itemDto.objectClass, AUDIO_BROADCAST_CLASS))
         {
             return;
         }
@@ -691,7 +693,7 @@ public class DtoBuilder
     }
 
     /**
-     * Use one resource for the URL, displayed format and playback metadata. 
+     * Use one resource for the URL, displayed format and playback metadata.
      */
     private Optional<Res> selectStreamingResource(Item item)
     {
@@ -701,6 +703,11 @@ public class DtoBuilder
         Optional<Res> automatic = resources.stream().filter(this::isUmsAutoResource).findFirst();
         if (automatic.isPresent())
         {
+            if (item.getClazz() != null && StringUtils.startsWith(item.getClazz().getValue(), AUDIO_BROADCAST_CLASS))
+            {
+                // Some renderers validate the MIME type before requesting the stream.
+                return resources.stream().filter(this::isUmsOriginalAudioResource).findFirst().or(() -> automatic);
+            }
             return automatic;
         }
         Optional<Res> audio = resources.stream().filter(this::isAudioResource).findFirst();
@@ -712,8 +719,20 @@ public class DtoBuilder
      */
     private boolean isUmsAutoResource(Res resource)
     {
+        return "*".equals(contentFormatOf(resource)) && matchesUmsResourcePath(resource, UMS_AUTO_RESOURCE);
+    }
+
+    private boolean isUmsOriginalAudioResource(Res resource)
+    {
+        String contentFormat = contentFormatOf(resource);
+        return StringUtils.startsWith(contentFormat, "audio/") && !contentFormat.startsWith("audio/*") &&
+                matchesUmsResourcePath(resource, UMS_ORIGINAL_RESOURCE);
+    }
+
+    private boolean matchesUmsResourcePath(Res resource, Pattern pattern)
+    {
         if (resource.getProtocolInfo() == null || !"http-get".equals(resource.getProtocolInfo().getProtocol().toString()) ||
-                !"*".equals(contentFormatOf(resource)) || StringUtils.isBlank(resource.getValue()))
+                StringUtils.isBlank(resource.getValue()))
         {
             return false;
         }
@@ -721,7 +740,7 @@ public class DtoBuilder
         {
             URI uri = URI.create(resource.getValue());
             return ("http".equalsIgnoreCase(uri.getScheme()) || "https".equalsIgnoreCase(uri.getScheme())) &&
-                    uri.getRawPath() != null && UMS_AUTO_RESOURCE.matcher(uri.getRawPath()).find();
+                    uri.getRawPath() != null && pattern.matcher(uri.getRawPath()).find();
         }
         catch (IllegalArgumentException e)
         {
@@ -790,7 +809,7 @@ public class DtoBuilder
         DIDLContent c = new DIDLContent();
         Item metadataItem = item;
         Optional<Res> selected = selectStreamingResource(item);
-        if (selected.isPresent() && isUmsAutoResource(selected.get()))
+        if (selected.isPresent() && item.getResources().stream().anyMatch(this::isUmsAutoResource))
         {
             // Keep the cached browse item intact. A renderer must receive only the chosen output.
             metadataItem = new AudioItem(item);

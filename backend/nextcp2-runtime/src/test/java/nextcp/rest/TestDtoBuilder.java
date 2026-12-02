@@ -221,6 +221,34 @@ public class TestDtoBuilder
         assertTrue(dto.audioFormat.isStreaming);
     }
 
+    @Test
+    public void testUmsRadioPrefersOriginalAudioWithMatchingPlaybackMetadata() throws Exception
+    {
+        DtoBuilder builder = new DtoBuilder();
+        String base = "http://ums:5001/ums/media/cp/123/variant/";
+        String autoUrl = base + "auto/mellowsmoothjazz";
+        String originalUrl = base + "original/mellowsmoothjazz";
+        String xml = radioEntry("http-get:*:*:*")
+                .replace("Radio Art - Piano", "Mellow Smooth Jazz")
+                .replace("http://radio.example/stream/piano", autoUrl)
+                .replace("</item>", "<res protocolInfo=\"http-get:*:audio/mpeg:*\">" + originalUrl + "</res>"
+                        + "<res protocolInfo=\"http-get:*:image/jpeg:*\">http://ums:5001/cover.jpg</res></item>");
+
+        var station = new DIDLParser().parse(xml).getItems().getFirst();
+        ItemDto dto = builder.buildItemDto(station, "server");
+
+        assertEquals(originalUrl, dto.streamingURL);
+        assertEquals("audio/mpeg", dto.audioFormat.contentFormat);
+        assertTrue(dto.audioFormat.isStreaming);
+        var metadata = new DIDLParser().parse(dto.currentTrackMetadata).getItems().getFirst();
+        assertEquals("Mellow Smooth Jazz", metadata.getTitle());
+        assertEquals(station.getClazz().getValue(), metadata.getClazz().getValue());
+        assertEquals(1, metadata.getResources().size());
+        assertEquals(originalUrl, metadata.getResources().getFirst().getValue());
+        assertEquals("audio/mpeg", metadata.getResources().getFirst().getProtocolInfo().getContentFormat());
+        assertEquals(3, station.getResources().size());
+    }
+
     private Res resource(String mime, String url)
     {
         Res resource = new Res();
