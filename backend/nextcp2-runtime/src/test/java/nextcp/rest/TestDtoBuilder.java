@@ -144,12 +144,14 @@ public class TestDtoBuilder
     }
 
     @Test
-    public void testPrefersUmsAutoConsistentlyAndKeepsCachedResources() throws Exception
+    public void testPrefersUmsOriginalConsistentlyAndKeepsTheFixedAlternatives() throws Exception
     {
         DtoBuilder builder = new DtoBuilder();
         String base = "http://ums:5001/ums/media/controller/123/variant/";
         MusicTrack track = new MusicTrack("123", "0", "Track", "Artist", "Album", "Artist");
-        track.addResource(resource("audio/flac", base + "original/song.flac", "DLNA.ORG_CI=0"));
+        Res originalResource = resource("audio/flac", base + "original/song.flac", "DLNA.ORG_CI=0");
+        originalResource.setDuration("0:03:20.000");
+        track.addResource(originalResource);
         track.addResource(resource("audio/mpeg", base + "mp3/song.flac.mp3", "DLNA.ORG_CI=1"));
         track.addResource(resource("audio/L16;rate=48000;channels=2", base + "lpcm/song.flac.pcm"));
         Res auto = resource("*", base + "auto/song.flac");
@@ -161,23 +163,54 @@ public class TestDtoBuilder
         for (int order = 0; order < 2; order++)
         {
             ItemDto dto = builder.buildItemDto(track, "server");
-            assertEquals(auto.getValue(), dto.streamingURL);
-            assertEquals(auto.getValue(), builder.readStreamingUrl(track));
-            assertEquals("Auto", dto.audioFormat.contentFormat);
+            assertEquals(originalResource.getValue(), dto.streamingURL);
+            assertEquals(originalResource.getValue(), builder.readStreamingUrl(track));
+            assertEquals("audio/flac", dto.audioFormat.contentFormat);
             assertEquals(Long.valueOf(200), dto.audioFormat.durationInSeconds);
             assertNull(dto.audioFormat.sampleFrequency);
             assertNull(dto.audioFormat.nrAudioChannels);
             assertNull(dto.audioFormat.bitrate);
             assertNull(dto.audioFormat.size);
             var metadata = new DIDLParser().parse(dto.currentTrackMetadata).getItems().get(0);
-            assertEquals(1, metadata.getResources().size());
-            assertEquals(auto.getValue(), metadata.getResources().get(0).getValue());
-            assertEquals("*", metadata.getResources().get(0).getProtocolInfo().getContentFormat());
+            assertEquals(4, metadata.getResources().size());
+            assertEquals(originalResource.getValue(), metadata.getResources().getFirst().getValue());
+            assertEquals("audio/flac", metadata.getResources().getFirst().getProtocolInfo().getContentFormat());
+            assertTrue(metadata.getResources().stream().noneMatch(resource -> auto.getValue().equals(resource.getValue())));
             assertEquals(track.getClazz().getValue(), metadata.getClazz().getValue());
             assertEquals(original.size(), track.getResources().size());
             assertTrue(track.getResources().containsAll(original));
             Collections.reverse(track.getResources());
         }
+    }
+
+    @Test
+    public void testUmsPlaybackChoosesAnAdvertisedFormatAndKeepsUrlAndMetadataTogether() throws Exception
+    {
+        DtoBuilder builder = new DtoBuilder();
+        String base = "http://ums:5001/ums/media/cp/123/variant/";
+        Res original = resource("audio/flac", base + "original/song.flac", "DLNA.ORG_CI=0");
+        Res mp3 = resource("audio/mpeg", base + "mp3/song.flac.mp3", "DLNA.ORG_CI=1");
+        Res lpcm = resource("audio/L16;rate=48000;channels=2", base + "lpcm/song.flac.pcm", "DLNA.ORG_CI=1");
+        MusicTrack track = new MusicTrack("123", "0", "Track", "Artist", "Album", "Artist");
+        track.addResource(lpcm);
+        track.addResource(mp3);
+        track.addResource(original);
+        ItemDto item = builder.buildItemDto(track, "server");
+
+        assertEquals(original.getValue(), item.streamingURL);
+        var playback = builder.selectUmsPlayback(item.streamingURL, item.currentTrackMetadata,
+                () -> "http-get:*:audio/L16;rate=44100;channels=2:*,http-get:*:audio/mpeg:*").orElseThrow();
+        assertEquals(mp3.getValue(), playback.url());
+        var didl = new DIDLParser().parse(playback.metadata()).getItems().getFirst();
+        assertEquals(1, didl.getResources().size());
+        assertEquals(mp3.getValue(), didl.getResources().getFirst().getValue());
+        assertEquals("audio/mpeg", didl.getResources().getFirst().getProtocolInfo().getContentFormat());
+        assertEquals(original.getValue(), builder.selectUmsPlayback(item.streamingURL, item.currentTrackMetadata,
+                () -> "http-get:*:audio/mpeg:*,http-get:*:audio/flac:*").orElseThrow().url());
+        assertEquals(original.getValue(), builder.selectUmsPlayback(item.streamingURL, item.currentTrackMetadata,
+                () -> "").orElseThrow().url());
+        assertEquals(original.getValue(), builder.selectUmsPlayback(item.streamingURL, item.currentTrackMetadata,
+                () -> "rtsp-rtp-udp:*:audio/mpeg:*,http-get:*:audio/aac:*").orElseThrow().url());
     }
 
     @Test
@@ -289,7 +322,7 @@ public class TestDtoBuilder
         var metadata = new DIDLParser().parse(dto.currentTrackMetadata).getItems().getFirst();
         assertEquals("Mellow Smooth Jazz", metadata.getTitle());
         assertEquals(station.getClazz().getValue(), metadata.getClazz().getValue());
-        assertEquals(1, metadata.getResources().size());
+        assertEquals(2, metadata.getResources().size());
         assertEquals(originalUrl, metadata.getResources().getFirst().getValue());
         assertEquals("audio/mpeg", metadata.getResources().getFirst().getProtocolInfo().getContentFormat());
         assertEquals(3, station.getResources().size());
@@ -314,7 +347,7 @@ public class TestDtoBuilder
 
         assertEquals(originalUrl, dto.streamingURL);
         var metadata = new DIDLParser().parse(dto.currentTrackMetadata).getItems().getFirst();
-        assertEquals(1, metadata.getResources().size());
+        assertEquals(3, metadata.getResources().size());
         var selected = metadata.getResources().getFirst();
         assertEquals(originalUrl, selected.getValue());
         assertEquals("DLNA.ORG_CI=0", selected.getProtocolInfo().getAdditionalInfo());

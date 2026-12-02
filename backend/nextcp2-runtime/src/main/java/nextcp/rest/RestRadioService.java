@@ -78,6 +78,7 @@ public class RestRadioService extends BaseRestService
     public void playStream(@RequestBody PlayRequestDto playRequest)
     {
         MediaRendererDevice device = getMediaRendererByUdn(playRequest.mediaRendererDto.udn);
+        device.preparePlayback(playRequest);
         // Diagnostic (temporary): capture which PlayAs Modes the renderer advertises on its
         // OpenHome Transport service, to decide whether to migrate from the legacy Radio service.
         device.logTransportModesForDiagnostics();

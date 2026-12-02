@@ -2,6 +2,7 @@ package nextcp.upnp.device.mediarenderer;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import org.apache.commons.lang3.StringUtils;
 import org.jupnp.model.meta.RemoteDevice;
@@ -18,6 +19,8 @@ import nextcp.domainmodel.device.services.IProductService;
 import nextcp.domainmodel.device.services.IRadioService;
 import nextcp.domainmodel.device.services.ITransport;
 import nextcp.dto.DeviceDriverState;
+import nextcp.dto.ContainerItemDto;
+import nextcp.dto.ItemDto;
 import nextcp.dto.MediaRendererDto;
 import nextcp.dto.MediaRendererServicesDto;
 import nextcp.dto.PlayRequestDto;
@@ -77,6 +80,8 @@ public class MediaRendererDevice extends BaseDevice implements ISchedulerService
     private static final long TIME_EVENT_MAX_AGE_MS = 5000;
     private long lastTimeSubscriptionRetry = System.nanoTime();
     private long lastInfoSubscriptionRetry = System.nanoTime();
+    private CompletableFuture<String> sinkProtocolInfo;
+    private long sinkProtocolInfoRequestedAt;
     
     @Autowired
     private MediaRendererFactories factories = null;
@@ -1012,7 +1017,54 @@ public class MediaRendererDevice extends BaseDevice implements ISchedulerService
 		return playlist;
 	}
 
-	public void playStream(PlayRequestDto playRequest) {
+    public void preparePlayback(PlayRequestDto request) {
+        getDtoBuilder().selectUmsPlayback(request.streamUrl, request.streamMetadata, this::readSinkProtocolInfo)
+            .ifPresent(resource -> {
+                request.streamUrl = resource.url();
+                request.streamMetadata = resource.metadata();
+            });
+    }
+
+    public void preparePlayback(ContainerItemDto container) {
+        if (container.items != null) {
+            for (ItemDto item : container.items) {
+                getDtoBuilder().selectUmsPlayback(item.streamingURL, item.currentTrackMetadata, this::readSinkProtocolInfo)
+                    .ifPresent(resource -> {
+                        if (!resource.url().equals(item.streamingURL) && resource.audioFormat() != null) {
+                            if (item.audioFormat != null && Boolean.TRUE.equals(item.audioFormat.isStreaming)) {
+                                resource.audioFormat().isStreaming = true;
+                            }
+                            item.audioFormat = resource.audioFormat();
+                        }
+                        item.streamingURL = resource.url();
+                        item.currentTrackMetadata = resource.metadata();
+                    });
+            }
+        }
+    }
+
+    private String readSinkProtocolInfo() {
+        return requestSinkProtocolInfo().join();
+    }
+
+    private synchronized CompletableFuture<String> requestSinkProtocolInfo() {
+        long now = System.nanoTime();
+        if (sinkProtocolInfo == null || now - sinkProtocolInfoRequestedAt >= TimeUnit.MINUTES.toNanos(1)) {
+            sinkProtocolInfoRequestedAt = now;
+            var service = upnp_connectionManagerService;
+            sinkProtocolInfo = service != null && service.hasAction("GetProtocolInfo")
+                ? CompletableFuture.supplyAsync(() -> service.getProtocolInfo().Sink, Thread::startVirtualThread)
+                    .completeOnTimeout("", 2, TimeUnit.SECONDS).exceptionally(failure -> {
+                        log.debug("Cannot read {} sink protocolInfo", getFriendlyName(), failure);
+                        return "";
+                    })
+                : CompletableFuture.completedFuture("");
+        }
+        return sinkProtocolInfo;
+    }
+
+    public void playStream(PlayRequestDto playRequest) {
+        preparePlayback(playRequest);
         if (hasRadioService())
         {
             log.debug("playing stream via OpenHome Radio: {}", playRequest.streamUrl);

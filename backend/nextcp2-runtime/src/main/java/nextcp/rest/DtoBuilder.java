@@ -10,6 +10,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.apache.commons.lang.StringEscapeUtils;
@@ -32,6 +33,7 @@ import org.jupnp.support.model.DIDLAttribute;
 import org.jupnp.support.model.DescMeta;
 import org.jupnp.support.model.PersonWithRole;
 import org.jupnp.support.model.Protocol;
+import org.jupnp.support.model.ProtocolInfo;
 import org.jupnp.support.model.Res;
 import org.jupnp.support.model.container.MusicAlbum;
 import org.jupnp.support.model.container.MusicArtist;
@@ -41,6 +43,7 @@ import org.jupnp.support.model.dlna.DLNAProtocolInfo;
 import org.jupnp.support.model.item.AudioItem;
 import org.jupnp.support.model.item.Item;
 import org.jupnp.support.model.item.MusicTrack;
+import org.jupnp.util.MimeType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -706,14 +709,15 @@ public class DtoBuilder
                 .filter(res -> StringUtils.isNotBlank(res.getValue()))
                 .toList();
         Optional<Res> automatic = resources.stream().filter(this::isUmsAutoResource).findFirst();
-        if (automatic.isPresent())
+        Optional<Res> original = resources.stream().filter(this::isUmsOriginalResource).findFirst();
+        if (automatic.isPresent() && item.getClazz() != null &&
+                StringUtils.startsWith(item.getClazz().getValue(), AUDIO_BROADCAST_CLASS))
         {
-            if (item.getClazz() != null && StringUtils.startsWith(item.getClazz().getValue(), AUDIO_BROADCAST_CLASS))
-            {
-                // Some renderers validate the MIME type before requesting the stream.
-                return findOriginalAudioResource(resources).or(() -> automatic);
-            }
-            return automatic;
+            return findOriginalAudioResource(resources).or(() -> original).or(() -> automatic);
+        }
+        if (original.isPresent() || automatic.isPresent())
+        {
+            return original.or(() -> automatic);
         }
         Optional<Res> preferred = resources.stream().filter(this::isAudioResource).findFirst()
                 .or(() -> resources.stream().findFirst());
@@ -773,6 +777,14 @@ public class DtoBuilder
     private boolean isUmsAutoResource(Res resource)
     {
         return "*".equals(contentFormatOf(resource)) && matchesUmsResourcePath(resource, UMS_AUTO_RESOURCE);
+    }
+
+    private boolean isUmsOriginalResource(Res resource)
+    {
+        String contentFormat = contentFormatOf(resource);
+        return StringUtils.isNotBlank(contentFormat) && !contentFormat.contains("*") &&
+                matchesUmsResourcePath(resource, UMS_ORIGINAL_RESOURCE) &&
+                conversionIndicatorOf(resource) != DLNAConversionIndicator.TRANSCODED;
     }
 
     private Optional<Res> findOriginalAudioResource(List<Res> resources)
@@ -881,19 +893,21 @@ public class DtoBuilder
         DIDLContent c = new DIDLContent();
         Item metadataItem = item;
         Optional<Res> selected = selectStreamingResource(item);
-        if (selected.isPresent() && item.getResources().stream().anyMatch(this::isUmsAutoResource))
+        if (selected.isPresent() && isUmsAutoResource(selected.get()))
         {
             // Keep the cached browse item intact. A renderer must receive only the chosen output.
             metadataItem = new AudioItem(item);
             metadataItem.setResources(new ArrayList<>(List.of(selected.get())));
         }
-        else if (selected.isPresent() && item.getResources().stream().filter(this::isAudioResource)
-                .findFirst().filter(first -> first != selected.get()).isPresent())
+        else if (selected.isPresent() && (isUmsOriginalResource(selected.get()) ||
+                item.getResources().stream().anyMatch(this::isUmsAutoResource) ||
+                item.getResources().stream().filter(this::isAudioResource)
+                        .findFirst().filter(first -> first != selected.get()).isPresent()))
         {
-            // Put the selected audio before the other alternatives without modifying the cached item.
-            List<Res> playbackResources = new ArrayList<>(item.getResources());
-            playbackResources.removeIf(resource -> resource == selected.get());
-            playbackResources.addFirst(selected.get());
+            // Keep the fixed alternatives for the renderer's format check at playback time.
+            List<Res> playbackResources = new ArrayList<>(List.of(selected.get()));
+            item.getResources().stream().filter(resource -> resource != selected.get() && !isUmsAutoResource(resource))
+                    .forEach(playbackResources::add);
             metadataItem = new AudioItem(item);
             metadataItem.setResources(playbackResources);
         }
@@ -907,6 +921,111 @@ public class DtoBuilder
             log.warn("couldn't create metadata.", e);
             return "";
         }
+    }
+
+    public record PlaybackResource(String url, String metadata, AudioFormat audioFormat) {}
+
+    public Optional<PlaybackResource> selectUmsPlayback(String url, String metadata, Supplier<String> sinkProtocolInfo)
+    {
+        if (!StringUtils.contains(url, "/variant/original/") || StringUtils.isBlank(metadata))
+        {
+            return Optional.empty();
+        }
+        try
+        {
+            DIDLContent content = generateDidlContent(metadata);
+            if (content.getItems().size() != 1)
+            {
+                return Optional.empty();
+            }
+            Item item = content.getItems().getFirst();
+            Optional<Res> original = item.getResources().stream()
+                    .filter(resource -> url.equals(resource.getValue()) && isUmsOriginalResource(resource)).findFirst();
+            if (original.isEmpty())
+            {
+                return Optional.empty();
+            }
+
+            String prefix = StringUtils.substringBeforeLast(url, "/variant/original/") + "/variant/";
+            List<Res> alternatives = item.getResources().stream()
+                    .filter(resource -> !url.equals(resource.getValue()) && StringUtils.startsWith(resource.getValue(), prefix))
+                    .filter(resource -> isFixedAlternative(original.get(), resource))
+                    .toList();
+            if (alternatives.isEmpty())
+            {
+                return Optional.empty();
+            }
+
+            List<ProtocolInfo> sink = new ArrayList<>();
+            for (String value : StringUtils.split(StringUtils.defaultString(sinkProtocolInfo.get()), ','))
+            {
+                try
+                {
+                    sink.add(new ProtocolInfo(value));
+                }
+                catch (RuntimeException e)
+                {
+                    log.debug("Ignoring invalid sink protocolInfo entry {}", value);
+                }
+            }
+            Res selected = original.get();
+            if (sink.stream().noneMatch(entry -> acceptsProtocol(entry, original.get().getProtocolInfo())))
+            {
+                selected = alternatives.stream().filter(resource -> sink.stream()
+                        .anyMatch(entry -> acceptsProtocol(entry, resource.getProtocolInfo()))).findFirst().orElse(selected);
+            }
+            item.setResources(new ArrayList<>(List.of(selected)));
+            return Optional.of(new PlaybackResource(selected.getValue(), didlParser.generate(content, false),
+                    extractAudioFormatFromResourceField(selected)));
+        }
+        catch (Exception e)
+        {
+            log.debug("Could not select the UMS playback resource", e);
+            return Optional.empty();
+        }
+    }
+
+    private boolean isFixedAlternative(Res original, Res alternative)
+    {
+        String mime = contentFormatOf(alternative);
+        if (mime == null || mime.contains("*") || alternative.getProtocolInfo().getProtocol() != Protocol.HTTP_GET)
+        {
+            return false;
+        }
+        String originalMime = contentFormatOf(original);
+        return StringUtils.startsWith(mime, StringUtils.substringBefore(originalMime, "/") + "/") ||
+                StringUtils.startsWith(originalMime, "video/") && isHlsResource(alternative);
+    }
+
+    private boolean acceptsProtocol(ProtocolInfo sink, ProtocolInfo source)
+    {
+        if ((sink.getProtocol() != Protocol.ALL && sink.getProtocol() != source.getProtocol()) ||
+                !matchesProtocolField(sink.getNetwork(), source.getNetwork()))
+        {
+            return false;
+        }
+        try
+        {
+            MimeType sinkMime = sink.getContentFormatMimeType();
+            MimeType sourceMime = source.getContentFormatMimeType();
+            if (!sinkMime.isCompatible(sourceMime) || !sinkMime.getParameters().entrySet().stream()
+                    .allMatch(parameter -> parameter.getValue().equalsIgnoreCase(sourceMime.getParameters().get(parameter.getKey()))))
+            {
+                return false;
+            }
+            String sinkProfile = StringUtils.substringBetween(";" + sink.getAdditionalInfo() + ";", ";DLNA.ORG_PN=", ";");
+            String sourceProfile = StringUtils.substringBetween(";" + source.getAdditionalInfo() + ";", ";DLNA.ORG_PN=", ";");
+            return sinkProfile == null || sinkProfile.equalsIgnoreCase(sourceProfile);
+        }
+        catch (IllegalArgumentException e)
+        {
+            return false;
+        }
+    }
+
+    private boolean matchesProtocolField(String sink, String source)
+    {
+        return "*".equals(sink) || "*".equals(source) || StringUtils.equalsIgnoreCase(sink, source);
     }
 
     AudioFormat extractAudioFormatFromResourceField(Res res)

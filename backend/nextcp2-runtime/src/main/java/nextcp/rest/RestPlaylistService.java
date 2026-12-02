@@ -103,6 +103,7 @@ public class RestPlaylistService extends BaseRestService
         {
             MediaRendererDevice device = getMediaRendererByUdn(req.mediaRendererDto.udn);
             checkDevice(device);
+            device.preparePlayback(req);
             InsertInput inp = new InsertInput();
             inp.Metadata = req.streamMetadata;
             inp.Uri = req.streamUrl;
@@ -122,6 +123,7 @@ public class RestPlaylistService extends BaseRestService
         {
             MediaRendererDevice device = getMediaRendererByUdn(req.mediaRendererDto.udn);
             checkDevice(device);
+            device.preparePlayback(req);
             InsertInput inp = new InsertInput();
             inp.AfterId = 0L;
             inp.Metadata = req.streamMetadata;
@@ -164,6 +166,7 @@ public class RestPlaylistService extends BaseRestService
         {
             items = getSongsToAdd(req);
         }
+        rendererDevice.preparePlayback(items);
         rendererDevice.getPlaylistServiceBridge().insertContainer(items);
         return rendererDevice;
     }
@@ -211,6 +214,7 @@ public class RestPlaylistService extends BaseRestService
             }
 
             ContainerItemDto items = getSongsToAdd(req);
+            rendererDevice.preparePlayback(items);
             if (rendererDevice.getPlaylistServiceBridge() instanceof CpPlaylistService playlist)
             {
                 playlist.insertAndPlayContainer(items, req.shuffle);

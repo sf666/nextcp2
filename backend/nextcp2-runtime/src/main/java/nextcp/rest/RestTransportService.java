@@ -43,6 +43,7 @@ public class RestTransportService extends BaseRestService {
 	public void playResource(@RequestBody PlayRequestDto playRequest) {
 		log.debug("playResource called ... ");
 		MediaRendererDevice device = checkPlayInput(playRequest);
+		device.preparePlayback(playRequest);
 		var playlist = device.getPlaylist();
 		if (playlist != null) {
 			playlist.playResource(playRequest.streamUrl, playRequest.streamMetadata);
@@ -76,6 +77,7 @@ public class RestTransportService extends BaseRestService {
 	public void playResourceNext(@RequestBody PlayRequestDto playRequest) {
 		try {
 			MediaRendererDevice device = checkPlayInput(playRequest);
+			device.preparePlayback(playRequest);
 			device.getAvTransportBridge().playNext(playRequest.streamUrl, playRequest.streamMetadata);
 			publisher.publishEvent(new ToastrMessage(null, "success", "play", "song will be played next."));
 		} catch (Exception e) {
