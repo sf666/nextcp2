@@ -14,6 +14,7 @@ import org.jupnp.support.model.DIDLObject.Property;
 import org.jupnp.support.model.ProtocolInfo;
 import org.jupnp.support.model.Res;
 import org.jupnp.support.model.item.MusicTrack;
+import org.jupnp.support.model.item.VideoItem;
 import nextcp.dto.AudioFormat;
 import nextcp.dto.ItemDto;
 
@@ -148,8 +149,8 @@ public class TestDtoBuilder
         DtoBuilder builder = new DtoBuilder();
         String base = "http://ums:5001/ums/media/controller/123/variant/";
         MusicTrack track = new MusicTrack("123", "0", "Track", "Artist", "Album", "Artist");
-        track.addResource(resource("audio/flac", base + "original/song.flac"));
-        track.addResource(resource("audio/mpeg", base + "mp3/song.flac.mp3"));
+        track.addResource(resource("audio/flac", base + "original/song.flac", "DLNA.ORG_CI=0"));
+        track.addResource(resource("audio/mpeg", base + "mp3/song.flac.mp3", "DLNA.ORG_CI=1"));
         track.addResource(resource("audio/L16;rate=48000;channels=2", base + "lpcm/song.flac.pcm"));
         Res auto = resource("*", base + "auto/song.flac");
         auto.setDuration("0:03:20.000");
@@ -195,6 +196,51 @@ public class TestDtoBuilder
         assertEquals(flac.getValue(), builder.readStreamingUrl(track));
         assertEquals("audio/flac", dto.audioFormat.contentFormat);
         assertEquals(Long.valueOf(96000), dto.audioFormat.sampleFrequency);
+    }
+
+    @Test
+    public void testFixedAudioUsesConversionIndicatorForUrlFormatAndMetadata() throws Exception
+    {
+        DtoBuilder builder = new DtoBuilder();
+        MusicTrack track = new MusicTrack("123", "0", "Track", "Artist", "Album", "Artist");
+        Res converted = resource("audio/mpeg", "http://server/converted.mp3", "DLNA.ORG_PN=MP3;DLNA.ORG_CI=1");
+        Res unmarked = resource("audio/mpeg", "http://server/unmarked.mp3");
+        Res differentFormat = resource("audio/wav", "http://server/original.wav", "DLNA.ORG_CI=0");
+        Res original = resource("audio/mpeg", "http://server/original.mp3", "DLNA.ORG_CI=0");
+        original.setSampleFrequency(48000L);
+        List<Res> resources = List.of(converted, unmarked, differentFormat, original);
+        track.setResources(new ArrayList<>(resources));
+
+        ItemDto dto = builder.buildItemDto(track, "server");
+        assertEquals(original.getValue(), dto.streamingURL);
+        assertEquals("audio/mpeg", dto.audioFormat.contentFormat);
+        assertEquals(Long.valueOf(48000L), dto.audioFormat.sampleFrequency);
+        var metadata = new DIDLParser().parse(dto.currentTrackMetadata).getItems().getFirst();
+        assertEquals(original.getValue(), metadata.getResources().getFirst().getValue());
+        assertEquals(resources, track.getResources());
+
+        track.getResources().remove(original);
+        assertEquals(unmarked.getValue(), builder.readStreamingUrl(track));
+        track.getResources().remove(unmarked);
+        assertEquals(converted.getValue(), builder.readStreamingUrl(track));
+    }
+
+    @Test
+    public void testFixedVideoUsesConversionIndicatorWithoutReplacingHlsWithDirectVideo()
+    {
+        DtoBuilder builder = new DtoBuilder();
+        VideoItem item = new VideoItem();
+        String hlsMime = "application/vnd.apple.mpegurl";
+        Res converted = resource("video/mp4", "http://server/converted.mp4", "DLNA.ORG_CI=1");
+        Res hlsConverted = resource(hlsMime, "http://server/converted.m3u8", "DLNA.ORG_CI=1");
+        Res original = resource("video/mp4", "http://server/original.mp4", "DLNA.ORG_CI=0");
+        Res hlsOriginal = resource(hlsMime, "http://server/original.m3u8", "DLNA.ORG_CI=0");
+        item.setResources(new ArrayList<>(List.of(converted, hlsConverted, original, hlsOriginal)));
+
+        assertEquals(original.getValue(), builder.readStreamingUrl(item));
+        assertEquals(hlsOriginal.getValue(), builder.readVideo(item).hlsUrl);
+        item.getResources().remove(hlsOriginal);
+        assertEquals(hlsConverted.getValue(), builder.readVideo(item).hlsUrl);
     }
 
     @Test
@@ -249,10 +295,42 @@ public class TestDtoBuilder
         assertEquals(3, station.getResources().size());
     }
 
+    @Test
+    public void testUmsRadioUsesDlnaConversionIndicatorBeforeLegacyUrl() throws Exception
+    {
+        DtoBuilder builder = new DtoBuilder();
+        String base = "http://ums:5001/ums/media/cp/123/variant/";
+        String originalUrl = "http://ums:5001/media/radio.mp3";
+        String oldOriginalUrl = base + "original/legacy";
+        String originalResource = "<res protocolInfo=\"http-get:*:audio/mpeg:DLNA.ORG_CI=0\">" + originalUrl + "</res>";
+        String xml = radioEntry("http-get:*:*:*")
+                .replace("http://radio.example/stream/piano", base + "auto/radio")
+                .replace("</item>",
+                        "<res protocolInfo=\"http-get:*:audio/mpeg:DLNA.ORG_CI=1\">" + base + "original/radio</res>"
+                        + "<res protocolInfo=\"http-get:*:audio/mpeg:*\">" + oldOriginalUrl + "</res>"
+                        + originalResource + "</item>");
+
+        ItemDto dto = builder.extractXmlAsMusicItem(xml);
+
+        assertEquals(originalUrl, dto.streamingURL);
+        var metadata = new DIDLParser().parse(dto.currentTrackMetadata).getItems().getFirst();
+        assertEquals(1, metadata.getResources().size());
+        var selected = metadata.getResources().getFirst();
+        assertEquals(originalUrl, selected.getValue());
+        assertEquals("DLNA.ORG_CI=0", selected.getProtocolInfo().getAdditionalInfo());
+
+        assertEquals(oldOriginalUrl, builder.extractXmlAsMusicItem(xml.replace(originalResource, "")).streamingURL);
+    }
+
     private Res resource(String mime, String url)
     {
+        return resource(mime, url, "*");
+    }
+
+    private Res resource(String mime, String url, String additionalInfo)
+    {
         Res resource = new Res();
-        resource.setProtocolInfo(new ProtocolInfo("http-get:*:" + mime + ":*"));
+        resource.setProtocolInfo(new ProtocolInfo("http-get:*:" + mime + ":" + additionalInfo));
         resource.setValue(url);
         return resource;
     }

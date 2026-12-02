@@ -8,6 +8,7 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -30,9 +31,13 @@ import org.jupnp.support.model.DIDLObject.Property;
 import org.jupnp.support.model.DIDLAttribute;
 import org.jupnp.support.model.DescMeta;
 import org.jupnp.support.model.PersonWithRole;
+import org.jupnp.support.model.Protocol;
 import org.jupnp.support.model.Res;
 import org.jupnp.support.model.container.MusicAlbum;
 import org.jupnp.support.model.container.MusicArtist;
+import org.jupnp.support.model.dlna.DLNAAttribute;
+import org.jupnp.support.model.dlna.DLNAConversionIndicator;
+import org.jupnp.support.model.dlna.DLNAProtocolInfo;
 import org.jupnp.support.model.item.AudioItem;
 import org.jupnp.support.model.item.Item;
 import org.jupnp.support.model.item.MusicTrack;
@@ -683,7 +688,7 @@ public class DtoBuilder
             Res resource = selected.get();
             if (!isAudioResource(resource) && !isUmsAutoResource(resource))
             {
-                log.debug("No audio resource declared for item '{}'; using its first resource (content format: {})",
+                log.debug("No audio resource declared for item '{}'; using content format {}",
                         item.getTitle(), contentFormatOf(resource));
             }
             return resource.getValue();
@@ -706,12 +711,60 @@ public class DtoBuilder
             if (item.getClazz() != null && StringUtils.startsWith(item.getClazz().getValue(), AUDIO_BROADCAST_CLASS))
             {
                 // Some renderers validate the MIME type before requesting the stream.
-                return resources.stream().filter(this::isUmsOriginalAudioResource).findFirst().or(() -> automatic);
+                return findOriginalAudioResource(resources).or(() -> automatic);
             }
             return automatic;
         }
-        Optional<Res> audio = resources.stream().filter(this::isAudioResource).findFirst();
-        return audio.isPresent() ? audio : resources.stream().findFirst();
+        Optional<Res> preferred = resources.stream().filter(this::isAudioResource).findFirst()
+                .or(() -> resources.stream().findFirst());
+        return preferred.flatMap(first -> selectFixedResource(resources.stream()
+                .filter(candidate -> hasSamePlaybackFormat(first, candidate)).toList()));
+    }
+
+    private boolean hasSamePlaybackFormat(Res preferred, Res candidate)
+    {
+        if (preferred == candidate)
+        {
+            return true;
+        }
+        String contentFormat = contentFormatOf(preferred);
+        if (!(StringUtils.startsWith(contentFormat, "audio/") || StringUtils.startsWith(contentFormat, "video/") ||
+                isHlsResource(preferred)) || !contentFormat.equalsIgnoreCase(contentFormatOf(candidate)))
+        {
+            return false;
+        }
+        return preferred.getProtocolInfo().getProtocol() == candidate.getProtocolInfo().getProtocol() &&
+                Objects.equals(preferred.getProtocolInfo().getNetwork(), candidate.getProtocolInfo().getNetwork());
+    }
+
+    private Optional<Res> selectFixedResource(List<Res> candidates)
+    {
+        Res unmarked = null;
+        for (Res candidate : candidates)
+        {
+            DLNAConversionIndicator conversion = conversionIndicatorOf(candidate);
+            if (conversion == DLNAConversionIndicator.NONE)
+            {
+                return Optional.of(candidate);
+            }
+            if (conversion == null && unmarked == null)
+            {
+                unmarked = candidate;
+            }
+        }
+        // DLNA treats an omitted indicator as unconverted. Preserve the server's order within each group.
+        return Optional.ofNullable(unmarked).or(() -> candidates.stream().findFirst());
+    }
+
+    private DLNAConversionIndicator conversionIndicatorOf(Res resource)
+    {
+        var protocolInfo = resource.getProtocolInfo();
+        if (protocolInfo == null || !StringUtils.contains(protocolInfo.getAdditionalInfo(), "DLNA.ORG_CI="))
+        {
+            return null;
+        }
+        var indicator = new DLNAProtocolInfo(protocolInfo).getAttribute(DLNAAttribute.Type.DLNA_ORG_CI);
+        return indicator != null && indicator.getValue() instanceof DLNAConversionIndicator value ? value : null;
     }
 
     /**
@@ -722,16 +775,33 @@ public class DtoBuilder
         return "*".equals(contentFormatOf(resource)) && matchesUmsResourcePath(resource, UMS_AUTO_RESOURCE);
     }
 
-    private boolean isUmsOriginalAudioResource(Res resource)
+    private Optional<Res> findOriginalAudioResource(List<Res> resources)
     {
-        String contentFormat = contentFormatOf(resource);
-        return StringUtils.startsWith(contentFormat, "audio/") && !contentFormat.startsWith("audio/*") &&
-                matchesUmsResourcePath(resource, UMS_ORIGINAL_RESOURCE);
+        Res legacyOriginal = null;
+        for (Res resource : resources)
+        {
+            String contentFormat = contentFormatOf(resource);
+            if (!StringUtils.startsWith(contentFormat, "audio/") || contentFormat.startsWith("audio/*") ||
+                    resource.getProtocolInfo().getProtocol() != Protocol.HTTP_GET)
+            {
+                continue;
+            }
+            DLNAConversionIndicator conversion = conversionIndicatorOf(resource);
+            if (conversion == DLNAConversionIndicator.NONE)
+            {
+                return Optional.of(resource);
+            }
+            if (conversion == null && legacyOriginal == null && matchesUmsResourcePath(resource, UMS_ORIGINAL_RESOURCE))
+            {
+                legacyOriginal = resource;
+            }
+        }
+        return Optional.ofNullable(legacyOriginal);
     }
 
     private boolean matchesUmsResourcePath(Res resource, Pattern pattern)
     {
-        if (resource.getProtocolInfo() == null || !"http-get".equals(resource.getProtocolInfo().getProtocol().toString()) ||
+        if (resource.getProtocolInfo() == null || resource.getProtocolInfo().getProtocol() != Protocol.HTTP_GET ||
                 StringUtils.isBlank(resource.getValue()))
         {
             return false;
@@ -756,12 +826,14 @@ public class DtoBuilder
      */
     public VideoItemDto readVideo(Item item)
     {
-        Optional<String> hlsUrl = item.getResources().stream()
-                .filter(res -> StringUtils.containsIgnoreCase(contentFormatOf(res), HLS_CONTENT_FORMAT_MARKER))
-                .map(Res::getValue)
-                .filter(StringUtils::isNotBlank)
-                .findFirst();
-        return hlsUrl.map(VideoItemDto::new).orElse(null);
+        List<Res> candidates = item.getResources().stream().filter(this::isHlsResource)
+                .filter(res -> StringUtils.isNotBlank(res.getValue())).toList();
+        return selectFixedResource(candidates).map(res -> new VideoItemDto(res.getValue())).orElse(null);
+    }
+
+    private boolean isHlsResource(Res resource)
+    {
+        return StringUtils.containsIgnoreCase(contentFormatOf(resource), HLS_CONTENT_FORMAT_MARKER);
     }
 
     private boolean isAudioResource(Res res)
@@ -814,6 +886,16 @@ public class DtoBuilder
             // Keep the cached browse item intact. A renderer must receive only the chosen output.
             metadataItem = new AudioItem(item);
             metadataItem.setResources(new ArrayList<>(List.of(selected.get())));
+        }
+        else if (selected.isPresent() && item.getResources().stream().filter(this::isAudioResource)
+                .findFirst().filter(first -> first != selected.get()).isPresent())
+        {
+            // Put the selected audio before the other alternatives without modifying the cached item.
+            List<Res> playbackResources = new ArrayList<>(item.getResources());
+            playbackResources.removeIf(resource -> resource == selected.get());
+            playbackResources.addFirst(selected.get());
+            metadataItem = new AudioItem(item);
+            metadataItem.setResources(playbackResources);
         }
         c.addItem(metadataItem);
         try
