@@ -62,7 +62,16 @@ export class LocalVideoPlayerComponent {
       return;
     }
     if (Hls.isSupported()) {
-      const hls = new Hls({ enableWorker: true });
+      const hls = new Hls({
+        enableWorker: true,
+        fragLoadPolicy: {
+          default: {
+            ...Hls.DefaultConfig.fragLoadPolicy.default,
+            // UMS can spend time resolving YouTube sources before encoding the first segment.
+            maxTimeToFirstByteMs: 45_000,
+          },
+        },
+      });
       this.hls = hls;
       hls.on(Hls.Events.ERROR, (_event, data) => {
         // Only a fatal error ends playback; hls.js recovers from the rest on its own.
