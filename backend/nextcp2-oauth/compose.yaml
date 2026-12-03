@@ -1,0 +1,25 @@
+name: nextcp2-oauth
+
+services:
+  nextcp2-oauth:
+    image: eclipse-temurin:25-jre@sha256:9d77fb5aea608a432ba5d27f56955e785b8f7f2f646672f702d1c662d4de556c
+    command: ["java", "-XX:MaxRAMPercentage=65", "-jar", "/app/nextcp2-oauth.jar"]
+    restart: unless-stopped
+    user: "1000:1000"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777,size=64m
+    mem_limit: 512m
+    env_file: credentials.env
+    volumes:
+      - ./nextcp2-oauth.jar:/app/nextcp2-oauth.jar:ro
+      - ./data:/data
+    networks:
+      - gateway
+
+networks:
+  gateway:
+    external: true
+    name: ${NEXTCP2_OAUTH_NETWORK:-mail-mcp_default}

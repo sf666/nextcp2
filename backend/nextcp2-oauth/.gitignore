@@ -1,0 +1,4 @@
+/target/
+/data/
+/credentials.env
+/nextcp2-oauth.jar

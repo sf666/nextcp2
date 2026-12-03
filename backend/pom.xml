@@ -81,6 +81,7 @@
 		<module>nextcp2-device-driver</module>
 		<module>nextcp2-db</module>
 		<module>nextcp2-runtime</module>
+		<module>nextcp2-oauth</module>
 		<module>nextcp2-assembly</module>
 		<module>nextcp2-codegen</module>
 		<module>nextcp2-player</module>
