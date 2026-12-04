@@ -21,6 +21,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.event.EventListener;
 import org.springframework.core.env.Environment;
 import org.springframework.scheduling.annotation.EnableScheduling;
+import nextcp.oauth.OAuthSettings;
 import ch.qos.logback.classic.LoggerContext;
 import ch.qos.logback.classic.joran.JoranConfigurator;
 import jakarta.annotation.PostConstruct;
@@ -48,11 +49,13 @@ public class NextcpApplicationStartup implements IApplicationRestartable
     public static void main(String[] args)
     {
         // Startup ...
-    	Config config = new FileConfigPersistence().getConfig();
+        FileConfigPersistence persistence = new FileConfigPersistence();
+        Config config = persistence.getConfig();
     	String loggingConfigFile = config.applicationConfig.loggingConfigFile;
         NextcpApplicationStartup.args = args;
 
         SpringApplicationBuilder builder = new SpringApplicationBuilder(NextcpApplicationStartup.class);
+        builder.properties(OAuthSettings.startupProperties(config.mcpConfig));
         
         // Enable SSL 
         log.info("Disabling embedded server SSL support");

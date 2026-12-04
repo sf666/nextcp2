@@ -43,6 +43,9 @@ Config:
 McpConfig:
    selectedRendererUdn: String?
    selectedServerUdn: String?
+   oauthIssuer: String?
+   oauthResource: String?
+   oauthCallback: String?
 
 MediaPlayerConfigDto:
    workdir: String
@@ -601,8 +604,22 @@ SystemInformationDto:
 McpServerInfoDto:
    enabled: boolean
    endpoint: String
-   resourceUrl: String
-   issuer: String
+   oauthActive: boolean
+   oauthRestartRequired: boolean
+   oauthIssuer: String
+   oauthResource: String
+   oauthCallback: String
+   oauthUsername: String
+   oauthCredentialsConfigured: boolean
+
+McpOAuthSettingsRequest:
+   oauthIssuer: String
+   oauthResource: String
+   oauthCallback: String
+   oauthUsername: String
+   currentPassword: String
+   password: String
+   clientSecret: String
 
 #
 # Event classes

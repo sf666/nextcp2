@@ -6,6 +6,10 @@ import java.net.DatagramSocket;
 import java.net.InetAddress;
 import java.net.NetworkInterface;
 import java.nio.charset.Charset;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Collections;
 import org.apache.commons.configuration.Configuration;
@@ -114,7 +118,12 @@ public class FileConfigPersistence
         return config;
     }
 
-    public void writeConfig()
+    public Path getDataDirectory()
+    {
+        return Path.of(getDefaultBaseDir());
+    }
+
+    public synchronized void writeConfig()
     {
         if (configurationFilename != null)
         {
@@ -132,6 +141,42 @@ public class FileConfigPersistence
         else
         {
             log.warn("could not write configuration. Missing config filename.");
+        }
+    }
+
+    public synchronized void writeOAuthSettings(String issuer, String resource, String callback) throws IOException
+    {
+        McpConfig mcp = config.mcpConfig;
+        String oldIssuer = mcp.oauthIssuer;
+        String oldResource = mcp.oauthResource;
+        String oldCallback = mcp.oauthCallback;
+        Path target = Path.of(configurationFilename).toRealPath();
+        Path temporary = Files.createTempFile(target.getParent(), "nextcp2-config-", ".tmp");
+        try
+        {
+            mcp.oauthIssuer = issuer;
+            mcp.oauthResource = resource;
+            mcp.oauthCallback = callback;
+            om.writerWithDefaultPrettyPrinter().writeValue(temporary.toFile(), config);
+            try
+            {
+                Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            }
+            catch (AtomicMoveNotSupportedException e)
+            {
+                Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING);
+            }
+        }
+        catch (IOException | RuntimeException e)
+        {
+            mcp.oauthIssuer = oldIssuer;
+            mcp.oauthResource = oldResource;
+            mcp.oauthCallback = oldCallback;
+            throw e;
+        }
+        finally
+        {
+            Files.deleteIfExists(temporary);
         }
     }
 

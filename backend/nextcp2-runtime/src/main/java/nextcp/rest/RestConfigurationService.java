@@ -6,7 +6,6 @@ import org.jupnp.model.types.UDN;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
@@ -27,7 +26,6 @@ import nextcp.dto.ApplicationConfig;
 import nextcp.dto.AudioAddictConfig;
 import nextcp.dto.Config;
 import nextcp.dto.DeviceDriverCapability;
-import nextcp.dto.McpServerInfoDto;
 import nextcp.dto.MediaPlayerConfigDto;
 import nextcp.dto.MusicbrainzSupport;
 import nextcp.dto.RendererConfigDto;
@@ -100,16 +98,6 @@ public class RestConfigurationService
     public Config getConfiguration()
     {
         return config;
-    }
-
-    @GetMapping("/mcpServer")
-    public McpServerInfoDto getMcpServerInfo(
-            @Value("${spring.ai.mcp.server.enabled:true}") boolean enabled,
-            @Value("${spring.ai.mcp.server.streamable-http.mcp-endpoint:/mcp}") String endpoint,
-            @Value("${NEXTCP2_OAUTH_RESOURCE:}") String resourceUrl,
-            @Value("${NEXTCP2_OAUTH_ISSUER:}") String issuer)
-    {
-        return new McpServerInfoDto(enabled, endpoint, resourceUrl, issuer);
     }
 
     @GetMapping("/availableDeviceDriver")

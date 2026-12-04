@@ -441,69 +441,77 @@
 
     <div class="config-panel">
       <p class="mb-4 text-sm text-gray-300">Connect ChatGPT or another MCP client through an OAuth-protected gateway.</p>
-      @if (mcpServer(); as server) {
+      @if (mcpServer.hasValue()) {
+        @let server = mcpServer.value();
         <dl class="grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-[max-content_1fr]">
           <dt class="text-sm text-gray-400">Local MCP server</dt>
           <dd class="text-sm">{{ server.enabled ? 'Enabled' : 'Disabled' }}</dd>
-          @if (server.enabled) {
-            <dt class="text-sm text-gray-400">Local endpoint path</dt>
-            <dd><code class="break-all">{{ server.endpoint }}</code></dd>
-          }
-          <dt class="text-sm text-gray-400">Public MCP URL</dt>
-          <dd class="break-all text-sm">{{ server.resourceUrl || 'Use the public MCP URL from your gateway.' }}</dd>
-          @if (server.issuer) {
-            <dt class="text-sm text-gray-400">OAuth issuer</dt>
-            <dd><code class="break-all">{{ server.issuer }}</code></dd>
-          }
+          <dt class="text-sm text-gray-400">Local endpoint path</dt>
+          <dd><code class="break-all">{{ server.endpoint }}</code></dd>
+          <dt class="text-sm text-gray-400">OAuth server</dt>
+          <dd class="text-sm">{{ server.oauthActive ? 'Running' : 'Inactive' }}</dd>
+          <dt class="text-sm text-gray-400">OAuth client ID</dt>
+          <dd><code>nextcp2-chatgpt</code></dd>
+          <dt class="text-sm text-gray-400">OAuth scopes</dt>
+          <dd><code>nextcp2.read offline_access</code></dd>
         </dl>
-      } @else if (mcpServer() === null) {
-        <p role="status" class="text-sm text-amber-400">MCP server settings could not be loaded.</p>
-      } @else {
+        @if (server.oauthRestartRequired) {
+          <p role="status" class="mt-4 text-sm text-amber-400">Restart nextCP/2 to apply the OAuth connection settings.</p>
+        }
+      } @else if (mcpServer.isLoading()) {
         <p role="status" class="text-sm text-gray-400">Loading MCP server settings…</p>
+      } @else {
+        <p role="status" class="text-sm text-amber-400">MCP server settings could not be loaded.</p>
+        <button type="button" class="glass-btn mt-3" (click)="mcpServer.reload()">Retry</button>
       }
 
-      <div class="subsection-title">OAuth credentials</div>
-      @if (oauthAccount.hasValue()) {
-        <p class="mb-3 text-sm text-gray-300">Current username <strong>{{ oauthAccount.value().username }}</strong></p>
-        <form (ngSubmit)="saveOAuthCredentials()">
-          <fieldset class="grid grid-cols-1 gap-4 sm:grid-cols-2" [disabled]="savingOAuthCredentials()">
+      <div class="subsection-title">OAuth connection</div>
+      <form (ngSubmit)="saveOAuthSettings()">
+        <fieldset class="grid grid-cols-1 gap-4 sm:grid-cols-2" [disabled]="!mcpServer.hasValue() || savingOAuthSettings()">
+          <label class="oauth-field" for="oauth-issuer">
+            OAuth issuer
+            <input id="oauth-issuer" type="url" placeholder="https://mcp.example.com/nextcp2-oauth" [formField]="oauthForm.oauthIssuer">
+          </label>
+          <label class="oauth-field" for="oauth-resource">
+            Public MCP URL
+            <input id="oauth-resource" type="url" placeholder="https://mcp.example.com/mcp" [formField]="oauthForm.oauthResource">
+          </label>
+          <label class="oauth-field sm:col-span-2" for="oauth-callback">
+            OAuth redirect URI
+            <input id="oauth-callback" type="url" [formField]="oauthForm.oauthCallback">
+          </label>
+        </fieldset>
+
+        <div class="subsection-title">OAuth credentials</div>
+        <fieldset class="grid grid-cols-1 gap-4 sm:grid-cols-2" [disabled]="!mcpServer.hasValue() || savingOAuthSettings()">
+          @if (mcpServer.hasValue() && mcpServer.value().oauthCredentialsConfigured) {
             <legend class="mb-3 text-sm text-gray-400">Leave any new field blank to keep its current value.</legend>
             <label class="oauth-field" for="oauth-current-password">
               Current password
               <input id="oauth-current-password" type="password" autocomplete="current-password"
-                [formField]="oauthCredentialForm.currentPassword">
+                [formField]="oauthForm.currentPassword">
             </label>
-            <label class="oauth-field" for="oauth-username">
-              New username
-              <input id="oauth-username" type="text" autocomplete="off"
-                [formField]="oauthCredentialForm.username">
-            </label>
-            <label class="oauth-field" for="oauth-password">
-              New password
-              <input id="oauth-password" type="password" autocomplete="new-password"
-                [formField]="oauthCredentialForm.password">
-            </label>
-            <label class="oauth-field" for="oauth-client-secret">
-              New OAuth client secret
-              <input id="oauth-client-secret" type="password" autocomplete="off"
-                [formField]="oauthCredentialForm.clientSecret">
-            </label>
-          </fieldset>
-          <button type="submit" class="glass-btn primary mt-4" [disabled]="savingOAuthCredentials()">
-            {{ savingOAuthCredentials() ? 'Saving…' : 'Save OAuth credentials' }}
-          </button>
-          @if (oauthFeedback(); as feedback) {
-            <p class="mt-3 text-sm" role="status" [class.text-amber-400]="feedback.error">{{ feedback.text }}</p>
           }
-        </form>
-      } @else if (oauthAccount.isLoading()) {
-        <p role="status" class="text-sm text-gray-400">Loading OAuth account…</p>
-      } @else if (oauthAccount.error()) {
-        <p role="status" class="text-sm text-amber-400">Could not load the OAuth account. Check the issuer and allowed UI origin.</p>
-        <button type="button" class="glass-btn mt-3" (click)="oauthAccount.reload()">Retry</button>
-      } @else {
-        <p class="text-sm text-gray-400">A configured HTTPS OAuth issuer is required to manage credentials here.</p>
-      }
+          <label class="oauth-field" for="oauth-username">
+            Username
+            <input id="oauth-username" type="text" autocomplete="username" [formField]="oauthForm.oauthUsername">
+          </label>
+          <label class="oauth-field" for="oauth-password">
+            New password
+            <input id="oauth-password" type="password" autocomplete="new-password" [formField]="oauthForm.password">
+          </label>
+          <label class="oauth-field" for="oauth-client-secret">
+            New OAuth client secret
+            <input id="oauth-client-secret" type="password" autocomplete="off" [formField]="oauthForm.clientSecret">
+          </label>
+        </fieldset>
+        <button type="submit" class="glass-btn primary mt-4" [disabled]="!mcpServer.hasValue() || savingOAuthSettings()">
+          {{ savingOAuthSettings() ? 'Saving…' : 'Save' }}
+        </button>
+        @if (oauthFeedback(); as feedback) {
+          <p class="mt-3 text-sm" role="status" [class.text-amber-400]="feedback.error">{{ feedback.text }}</p>
+        }
+      </form>
 
       <a class="glass-btn mt-4 inline-flex" href="https://sf666.github.io/nextcp2/integration/mcp/"
         target="_blank" rel="noopener noreferrer">OAuth setup and ChatGPT connection</a>

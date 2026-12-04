@@ -15,6 +15,7 @@ import {
   MusicbrainzSupport,
   MediaPlayerConfigDto,
   AudioAddictConfig,
+  McpOAuthSettingsRequest,
   McpServerInfoDto,
 } from './dto.d';
 import { GenericResultService } from './generic-result.service';
@@ -275,6 +276,10 @@ export class ConfigurationService {
 
   public getMcpServerInfo() {
     return this.http.get<McpServerInfoDto>(this.baseUri + '/mcpServer');
+  }
+
+  public saveMcpOAuthSettings(settings: McpOAuthSettingsRequest) {
+    return this.http.post<McpServerInfoDto>(this.baseUri + '/mcpServer', settings);
   }
 
   public saveMediaRendererConfig(

@@ -1,6 +1,6 @@
 /* tslint:disable */
 /* eslint-disable */
-// Generated using typescript-generator version 4.1.1 on 2026-12-04 09:28:34.
+// Generated using typescript-generator version 4.1.1 on 2026-12-04 11:10:35.
 
 export interface AddRadioStationRequest {
     serverUdn: string;
@@ -266,13 +266,31 @@ export interface ItemDto {
 export interface McpConfig {
     selectedRendererUdn?: string;
     selectedServerUdn?: string;
+    oauthIssuer?: string;
+    oauthResource?: string;
+    oauthCallback?: string;
+}
+
+export interface McpOAuthSettingsRequest {
+    oauthIssuer: string;
+    oauthResource: string;
+    oauthCallback: string;
+    oauthUsername: string;
+    currentPassword: string;
+    password: string;
+    clientSecret: string;
 }
 
 export interface McpServerInfoDto {
     enabled: boolean;
     endpoint: string;
-    resourceUrl: string;
-    issuer: string;
+    oauthActive: boolean;
+    oauthRestartRequired: boolean;
+    oauthIssuer: string;
+    oauthResource: string;
+    oauthCallback: string;
+    oauthUsername: string;
+    oauthCredentialsConfigured: boolean;
 }
 
 export interface MediaPlayerConfig {

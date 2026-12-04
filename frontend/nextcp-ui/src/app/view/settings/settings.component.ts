@@ -19,15 +19,15 @@ import { ConfigurationService } from './../../service/configuration.service';
 import {
   ChangeDetectionStrategy,
   Component,
-  computed,
   OnInit,
+  linkedSignal,
   resource,
   signal,
   inject,
 } from '@angular/core';
-import { toSignal } from '@angular/core/rxjs-interop';
-import { catchError, of } from 'rxjs';
-import { form, FormField, maxLength, required } from '@angular/forms/signals';
+import { HttpErrorResponse } from '@angular/common/http';
+import { firstValueFrom } from 'rxjs';
+import { form, FormField, maxLength } from '@angular/forms/signals';
 import { LayoutService } from 'src/app/service/layout.service';
 import { LocalPlayerService } from 'src/app/service/local-player.service';
 import { MatSlideToggleModule } from '@angular/material/slide-toggle';
@@ -99,59 +99,30 @@ export class SettingsComponent implements OnInit {
   // A signal, because the dialog answers asynchronously and OnPush would not notice a plain field.
   private pendingDriverSave = signal<ReadonlySet<string>>(new Set<string>());
 
-  protected readonly mcpServer = toSignal(
-    this.configService.getMcpServerInfo().pipe(catchError(() => of(null))),
-  );
-
-  private readonly oauthCredentialEndpoint = computed(() => {
-    const issuer = this.mcpServer()?.issuer;
-    if (!issuer) {
-      return undefined;
-    }
-    try {
-      const url = new URL(issuer);
-      const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
-      if (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback)) {
-        return undefined;
-      }
-      url.pathname = url.pathname.replace(/\/$/, '') + '/admin/credentials';
-      url.search = '';
-      url.hash = '';
-      return url.href;
-    } catch {
-      return undefined;
-    }
+  protected readonly mcpServer = resource({
+    loader: () => firstValueFrom(this.configService.getMcpServerInfo()),
   });
 
-  protected readonly oauthAccount = resource<{ username: string }, string | undefined>({
-    params: () => this.oauthCredentialEndpoint(),
-    loader: async ({ params, abortSignal }) => {
-      const response = await fetch(params, {
-        credentials: 'omit',
-        redirect: 'error',
-        signal: abortSignal,
-      });
-      if (!response.ok) {
-        throw new Error('OAuth credential settings are unavailable.');
-      }
-      return response.json();
-    },
+  private readonly oauthValues = linkedSignal(() => {
+    const saved = this.mcpServer.hasValue() ? this.mcpServer.value() : undefined;
+    return {
+      oauthIssuer: saved?.oauthIssuer ?? '',
+      oauthResource: saved?.oauthResource ?? '',
+      oauthCallback: saved?.oauthCallback ?? '',
+      oauthUsername: saved?.oauthUsername ?? '',
+      currentPassword: '',
+      password: '',
+      clientSecret: '',
+    };
   });
 
-  private readonly oauthCredentialValues = signal({
-    currentPassword: '',
-    username: '',
-    password: '',
-    clientSecret: '',
-  });
-  protected readonly oauthCredentialForm = form(this.oauthCredentialValues, (fields) => {
-    required(fields.currentPassword);
+  protected readonly oauthForm = form(this.oauthValues, (fields) => {
+    maxLength(fields.oauthUsername, 128);
     maxLength(fields.currentPassword, 1024);
-    maxLength(fields.username, 128);
     maxLength(fields.password, 1024);
     maxLength(fields.clientSecret, 1024);
   });
-  protected readonly savingOAuthCredentials = signal(false);
+  protected readonly savingOAuthSettings = signal(false);
   protected readonly oauthFeedback = signal<{ text: string; error: boolean } | null>(null);
 
   // Signal Forms Setup
@@ -195,54 +166,46 @@ export class SettingsComponent implements OnInit {
     this.layoutService.setFramedViewWithoutNavbar();
   }
 
-  protected async saveOAuthCredentials(): Promise<void> {
-    const endpoint = this.oauthCredentialEndpoint();
-    if (!endpoint || this.savingOAuthCredentials()) {
+  protected async saveOAuthSettings(): Promise<void> {
+    if (!this.mcpServer.hasValue() || this.savingOAuthSettings()) {
       return;
     }
-    const values = this.oauthCredentialValues();
-    if (!values.currentPassword || ![values.username, values.password, values.clientSecret].some((value) => value.trim())) {
-      this.oauthFeedback.set({ text: 'Enter the current password and at least one new value.', error: true });
+    const server = this.mcpServer.value();
+    const values = this.oauthValues();
+    if (server.oauthCredentialsConfigured && !values.currentPassword) {
+      this.oauthFeedback.set({ text: 'Enter the current password to save.', error: true });
       return;
     }
-    if (this.oauthCredentialForm().invalid()) {
+    if (!server.oauthCredentialsConfigured && values.oauthIssuer.trim()
+        && (!values.password.trim() || !values.clientSecret.trim())) {
+      this.oauthFeedback.set({ text: 'Enter a password and a client secret to enable OAuth.', error: true });
+      return;
+    }
+    if (this.oauthForm().invalid()) {
       this.oauthFeedback.set({ text: 'Check the values you entered.', error: true });
       return;
     }
     this.oauthFeedback.set(null);
-    this.savingOAuthCredentials.set(true);
+    this.savingOAuthSettings.set(true);
     try {
-      const response = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(values),
-        credentials: 'omit',
-        redirect: 'error',
+      const updated = await firstValueFrom(this.configService.saveMcpOAuthSettings(values));
+      this.mcpServer.set(updated);
+      this.oauthFeedback.set({
+        text: values.clientSecret.trim() && server.oauthCredentialsConfigured
+          ? 'Saved. Update the client secret in any connected MCP client.'
+          : 'Settings saved.',
+        error: false,
       });
-      if (response.ok) {
-        this.oauthAccount.set(await response.json());
-        this.oauthCredentialValues.set({ currentPassword: '', username: '', password: '', clientSecret: '' });
-        this.oauthFeedback.set({
-          text: values.clientSecret.trim()
-            ? 'Saved. Update the client secret in ChatGPT or any other connected MCP client.'
-            : 'OAuth credentials saved.',
-          error: false,
-        });
-        return;
-      }
+    } catch (error) {
       const messages: Record<number, string> = {
-        400: 'Check the values you entered.',
+        400: 'Check the HTTPS URLs and credentials. The OAuth issuer must end in /nextcp2-oauth.',
         401: 'The current password is incorrect.',
-        409: 'The credentials were updated elsewhere. Check the current values and try again.',
+        403: 'Open settings on the local network to set up OAuth.',
       };
-      this.oauthFeedback.set({ text: messages[response.status] ?? 'Could not save OAuth credentials.', error: true });
-      if (response.status === 409) {
-        this.oauthAccount.reload();
-      }
-    } catch {
-      this.oauthFeedback.set({ text: 'Could not reach the OAuth credential service.', error: true });
+      const text = error instanceof HttpErrorResponse ? messages[error.status] : undefined;
+      this.oauthFeedback.set({ text: text ?? 'Could not save OAuth settings.', error: true });
     } finally {
-      this.savingOAuthCredentials.set(false);
+      this.savingOAuthSettings.set(false);
     }
   }
 

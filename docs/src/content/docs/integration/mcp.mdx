@@ -9,54 +9,29 @@ nextCP/2 exposes its UPnP tools through a Streamable HTTP MCP server. ChatGPT or
 
 Open **App Settings → AI Configuration**. The local path defaults to `/mcp` on the nextCP/2 web port (8085 by default). Keep the local listener on your LAN or private network. To disable it, set `SPRING_AI_MCP_SERVER_ENABLED=false` for the nextCP/2 process and restart it.
 
-For ChatGPT, use the public HTTPS address of an OAuth-validating gateway. The gateway forwards MCP requests to nextCP/2. The separate `nextcp2-oauth` process handles browser sign-in and token issuance. Set `NEXTCP2_OAUTH_ISSUER` on the nextCP/2 process to enable the credentials editor for that issuer. Set `NEXTCP2_OAUTH_RESOURCE` there to display the public MCP URL.
+For ChatGPT, use the public HTTPS address of an OAuth-validating gateway. The gateway forwards MCP requests to nextCP/2. nextCP/2 also handles OAuth sign-in, discovery and token issuance on its regular web port.
 
-## Run the OAuth service
+## Set up OAuth in nextCP/2
 
-Build the OAuth service with Java 25 and Maven 3.9:
+1. Start nextCP/2 with its regular JAR, native package or Docker image.
+2. Open **App Settings → AI Configuration** from the local network. Enter the OAuth issuer, such as `https://mcp.example.com/nextcp2-oauth`, and the exact public MCP URL, such as `https://mcp.example.com/mcp`.
+3. Check the redirect URI. It defaults to `https://chatgpt.com/connector_platform_oauth_redirect`. Enter the exact URI shown by the client if it differs.
+4. Set the OAuth login username, password and client secret. Click **Save**, then restart nextCP/2 to apply the connection settings. The OAuth server starts with nextCP/2.
 
-```bash
-mvn -f backend/pom.xml -pl nextcp2-oauth package
-```
+The connection settings are saved in `nextcp2config.json`. The OAuth signing key, grants, refresh tokens and credential hashes are stored in the `oauth/` subdirectory of the nextCP/2 data directory. Keep that directory across upgrades and back it up with the configuration.
 
-In a private deployment directory, keep the generated `backend/nextcp2-oauth/target/nextcp2-oauth.jar` alongside the existing `credentials.env` and a writable `data/` directory. The credential file uses plain `KEY=value` entries. On Unix, restrict it to the service account with `chmod 600 credentials.env`.
+For later credential changes, enter the current OAuth password. Leave a new credential field blank to keep its existing value. Credential changes take effect after saving. Changes to the issuer, public MCP URL or redirect URI take effect after restarting. After changing the client secret, update it in ChatGPT or any other connected client.
 
-| Key | Value |
-| --- | --- |
-| `NEXTCP2_OAUTH_ISSUER` | Public issuer, for example `https://mcp.example.com/nextcp2-oauth` |
-| `NEXTCP2_OAUTH_RESOURCE` | Exact public MCP endpoint, for example `https://mcp.example.com/mcp` |
-| `NEXTCP2_LOGIN_USERNAME` | Optional browser sign-in user. Defaults to `nextcp2`. |
-| `NEXTCP2_LOGIN_PASSWORD` | Password for the browser sign-in user |
-| `NEXTCP2_OAUTH_CLIENT_SECRET` | Secret for the registered OAuth client `nextcp2-chatgpt` |
-| `NEXTCP2_DB_PASSWORD` | Password for the OAuth service's H2 database |
-| `NEXTCP2_OAUTH_CALLBACK` | Exact redirect URI shown by ChatGPT, if it differs from `https://chatgpt.com/connector_platform_oauth_redirect` |
-| `NEXTCP2_OAUTH_UI_ORIGIN` | Origin of the nextCP/2 web UI when it differs from the OAuth issuer's origin, for example `https://nextcp.example.com`. Include the port for non-default ports. |
+## Move an existing standalone OAuth setup
 
-With Docker, copy `backend/nextcp2-oauth/compose.yaml` into that directory and make `data/` writable by UID 1000. Set `NEXTCP2_OAUTH_NETWORK` for Compose to your gateway's Docker network, then run `docker compose up -d`. The gateway reaches the OAuth service on `nextcp2-oauth:9090`.
-
-Without Docker, start the JAR in the same directory and load the same `credentials.env`. Use unquoted entries without shell expansion, as the standalone launch reads the file as Java properties. This example binds the service to loopback for a gateway on the same host.
-
-```bash
-mkdir -p data
-java -jar nextcp2-oauth.jar \
-  '--spring.config.additional-location=file:./credentials.env[.properties]' \
-  --server.address=127.0.0.1 --nextcp2.data-dir=./data
-```
-
-Back up `credentials.env` and `data/`. The latter holds the signing key and the database of OAuth grants and refresh tokens.
-
-## Update OAuth credentials in nextCP/2
-
-Open **App Settings → AI Configuration → OAuth credentials**. The current username is shown above the form. Enter the current password and the new values you want to save. Leave any new field blank to keep its current value. Changes apply immediately. After changing the OAuth client secret, update the matching secret in ChatGPT or any other connected client.
-
-The OAuth service uses `credentials.env` for the initial credentials. It stores changes in its existing H2 database as password and client-secret hashes. Keep `data/` when updating or restarting the service.
-
-Route `/nextcp2-oauth/admin/credentials` to the OAuth service. When the UI and issuer have different origins, forward `GET`, `POST` and `OPTIONS` and set `NEXTCP2_OAUTH_UI_ORIGIN` to the exact origin of the nextCP/2 UI. Use HTTPS for the issuer, or loopback HTTP for local development.
+1. Stop the old OAuth service before opening or copying its database. Copy its data contents, including `oauth.mv.db` and `signing.jwk`, into the `oauth/` directory of the nextCP/2 data volume. Alternatively, set `NEXTCP2_OAUTH_DATA_DIR` to an existing OAuth data directory accessible to nextCP/2.
+2. Supply the original `NEXTCP2_DB_PASSWORD` to the nextCP/2 process. You can reuse the previous `credentials.env` as a Compose `env_file` for the **nextCP/2** service. For a plain JAR, load it with `java -jar nextcp2.jar '--spring.config.additional-location=file:./credentials.env[.properties]'`. For this launch method, use unquoted `KEY=value` entries.
+3. Keep the existing public issuer, resource URL and callback. Values in the previous credential file are used until connection settings are saved in nextCP/2. Point the gateway's OAuth routes and signing-key lookup to the nextCP/2 web port. The same database and signing key allow existing grants to carry over.
 
 ## Configure the gateway
 
 1. Route the public MCP endpoint through a gateway that validates bearer tokens before forwarding requests to the private nextCP/2 MCP endpoint. Validate the signature, expiration, issuer and exact resource audience. Require the `nextcp2.read` scope and expose only the tools you want clients to use. The scope name itself does not filter the forwarded tools.
-2. Route the public `/nextcp2-oauth/*` paths to the OAuth service, preserving the context path. Forward the external HTTPS scheme and host. Also serve the issuer metadata at `/.well-known/oauth-authorization-server/nextcp2-oauth` on the issuer host. With the module's default context path, proxy that discovery URL to the module's `/nextcp2-oauth/.well-known/oauth-authorization-server` endpoint.
+2. Route the public `/nextcp2-oauth/*` paths and `/.well-known/oauth-authorization-server/nextcp2-oauth` to the same nextCP/2 instance and web port. Forward the external HTTPS scheme and host and enable **Behind reverse proxy** in nextCP/2 when the gateway terminates TLS. Keep `/ConfigurationService` on the private network.
 3. Configure the gateway's OAuth protected resource metadata. For `https://mcp.example.com/mcp`, publish the following at `https://mcp.example.com/.well-known/oauth-protected-resource/mcp`.
 
    ```json
