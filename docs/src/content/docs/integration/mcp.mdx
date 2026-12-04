@@ -18,15 +18,11 @@ For ChatGPT, use the public HTTPS address of an OAuth-validating gateway. The ga
 3. Check the redirect URI. It defaults to `https://chatgpt.com/connector_platform_oauth_redirect`. Enter the exact URI shown by the client if it differs.
 4. Set the OAuth login username, password and client secret. Click **Save**, then restart nextCP/2 to apply the connection settings. The OAuth server starts with nextCP/2.
 
-The connection settings are saved in `nextcp2config.json`. The OAuth signing key, grants, refresh tokens and credential hashes are stored in the `oauth/` subdirectory of the nextCP/2 data directory. Keep that directory across upgrades and back it up with the configuration.
+The connection settings are saved in `nextcp2config.json`. The OAuth signing key, grants, refresh tokens and credential hashes are stored in the `oauth/` subdirectory of the nextCP/2 data directory. For Docker, keep the regular nextCP/2 data volume mounted across container replacements so it retains both the configuration and the OAuth data.
 
 For later credential changes, enter the current OAuth password. Leave a new credential field blank to keep its existing value. Credential changes take effect after saving. Changes to the issuer, public MCP URL or redirect URI take effect after restarting. After changing the client secret, update it in ChatGPT or any other connected client.
 
-## Move an existing standalone OAuth setup
-
-1. Stop the old OAuth service before opening or copying its database. Copy its data contents, including `oauth.mv.db` and `signing.jwk`, into the `oauth/` directory of the nextCP/2 data volume. Alternatively, set `NEXTCP2_OAUTH_DATA_DIR` to an existing OAuth data directory accessible to nextCP/2.
-2. Supply the original `NEXTCP2_DB_PASSWORD` to the nextCP/2 process. You can reuse the previous `credentials.env` as a Compose `env_file` for the **nextCP/2** service. For a plain JAR, load it with `java -jar nextcp2.jar '--spring.config.additional-location=file:./credentials.env[.properties]'`. For this launch method, use unquoted `KEY=value` entries.
-3. Keep the existing public issuer, resource URL and callback. Values in the previous credential file are used until connection settings are saved in nextCP/2. Point the gateway's OAuth routes and signing-key lookup to the nextCP/2 web port. The same database and signing key allow existing grants to carry over.
+**OAuth server: Inactive** means this instance is currently serving without OAuth. Complete the settings and restart nextCP/2. If the UI still shows **Inactive**, check that the issuer was saved and that the running instance uses the expected configuration and data volume.
 
 ## Configure the gateway
 
@@ -47,6 +43,6 @@ For later credential changes, enter the current OAuth password. Leave a new cred
 ## Connect ChatGPT
 
 1. In ChatGPT on the web, open **Plugins → + → Add custom MCP server** in a workspace that allows custom MCP connections. In the legacy interface, use **Settings → Apps → Create**. Availability and tool permissions depend on your plan and workspace. [OpenAI's custom MCP connection guide](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt)
-2. Name the connection **nextCP/2**, enter the public HTTPS MCP URL and select **OAuth**. Use the existing OAuth client `nextcp2-chatgpt` and its current client secret. If asked for scopes, use `nextcp2.read offline_access`. The second scope enables ChatGPT to request continued access using refresh tokens. The authorization server uses the callback URI registered in `NEXTCP2_OAUTH_CALLBACK`. [OpenAI's MCP authentication guide](https://developers.openai.com/plugins/build/auth)
+2. Name the connection **nextCP/2**, enter the public HTTPS MCP URL and select **OAuth**. Use the OAuth client `nextcp2-chatgpt` and the client secret you set in **AI Configuration**. If asked for scopes, use `nextcp2.read offline_access`. The second scope enables ChatGPT to request continued access using refresh tokens. Verify that the callback matches the **OAuth redirect URI** in nextCP/2. [OpenAI's MCP authentication guide](https://developers.openai.com/plugins/build/auth)
 3. Finish the connection or tool scan. When prompted, sign in with the current OAuth username (initially `nextcp2` by default) and password.
 4. Start a conversation with the connection enabled and ask **Which players are online in nextCP/2?** This exercises the `list_renderers` tool. If the connection cannot finish, check the exact MCP URL, issuer and redirect URI and verify that the gateway publishes the tool.
