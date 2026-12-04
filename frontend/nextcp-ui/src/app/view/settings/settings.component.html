@@ -443,17 +443,17 @@
       <p class="mb-4 text-sm text-gray-300">Connect ChatGPT or another MCP client through an OAuth-protected gateway.</p>
       @if (mcpServer.hasValue()) {
         @let server = mcpServer.value();
-        <dl class="grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-[max-content_1fr]">
-          <dt class="text-sm text-gray-400">Local MCP server</dt>
-          <dd class="text-sm">{{ server.enabled ? 'Enabled' : 'Disabled' }}</dd>
-          <dt class="text-sm text-gray-400">Local endpoint path</dt>
-          <dd><code class="break-all">{{ server.endpoint }}</code></dd>
-          <dt class="text-sm text-gray-400">OAuth server</dt>
-          <dd class="text-sm">{{ server.oauthActive ? 'Running' : 'Inactive' }}</dd>
-          <dt class="text-sm text-gray-400">OAuth client ID</dt>
-          <dd><code>nextcp2-chatgpt</code></dd>
-          <dt class="text-sm text-gray-400">OAuth scopes</dt>
-          <dd><code>nextcp2.read offline_access</code></dd>
+        <dl class="grid grid-cols-1 gap-x-6 gap-y-2 text-sm sm:grid-cols-[max-content_1fr]">
+          <dt class="text-gray-400">Local MCP server</dt>
+          <dd>{{ server.enabled ? 'Enabled' : 'Disabled' }}</dd>
+          <dt class="text-gray-400">Local endpoint path</dt>
+          <dd class="break-all">{{ server.endpoint }}</dd>
+          <dt class="text-gray-400">OAuth server</dt>
+          <dd>{{ server.oauthActive ? 'Running' : 'Inactive' }}</dd>
+          <dt class="text-gray-400">OAuth client ID</dt>
+          <dd>nextcp2-chatgpt</dd>
+          <dt class="text-gray-400">OAuth scopes</dt>
+          <dd>nextcp2.read offline_access</dd>
         </dl>
         @if (server.oauthRestartRequired) {
           <p role="status" class="mt-4 text-sm text-amber-400">Restart nextCP/2 to apply the OAuth connection settings.</p>
