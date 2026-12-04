@@ -19,7 +19,6 @@ import nextcp.dto.ItemDto;
 import nextcp.dto.PlayOpenHomeRadioDto;
 import nextcp.dto.PlayRequestDto;
 import nextcp.dto.RadioStation;
-import nextcp.util.FailureReason;
 import nextcp.upnp.device.mediarenderer.MediaRendererDevice;
 
 @CrossOrigin(origins = "http://localhost:4200", maxAge = 3600)
@@ -78,44 +77,10 @@ public class RestRadioService extends BaseRestService
     public void playStream(@RequestBody PlayRequestDto playRequest)
     {
         MediaRendererDevice device = getMediaRendererByUdn(playRequest.mediaRendererDto.udn);
-        device.preparePlayback(playRequest);
         // Diagnostic (temporary): capture which PlayAs Modes the renderer advertises on its
         // OpenHome Transport service, to decide whether to migrate from the legacy Radio service.
         device.logTransportModesForDiagnostics();
-        if (device.hasRadioService() && !device.isRadioPlayUnsupported())
-        {
-            try
-            {
-                if (device.hasProductService())
-                {
-                	log.debug("switching to Radio source for device {}", device.getFriendlyName());
-                    device.getProductService().switchToSource("Radio");
-                }
-                device.getRadioServiceBridge().playStream(playRequest.streamUrl, playRequest.streamMetadata);
-                return;
-            }
-            catch (Exception e)
-            {
-                // Some OpenHome renderers (e.g. Linn/LUMIN) don't accept arbitrary stream URIs on
-                // their Radio source (SetChannel -> UPnP error 708 "Unsupported action"). Remember
-                // this per device so we don't retry on every play, and fall back to AVTransport.
-                device.setRadioPlayUnsupported(true);
-                // GenActionException carries the device's own errorCode and errorDescription in its
-                // 'description' field. Log it at WARN so the exact reason for the 708 is not lost -
-                // the full SOAP envelope is in the ERROR line that ActionCallback wrote.
-                log.warn("OpenHome Radio play failed for {} ({}); using AVTransport for this device from now on",
-                    playRequest.streamUrl, FailureReason.of(e));
-            }
-        }
-        log.debug("playing stream via AVTransport: {}", playRequest.streamUrl);
-        if (device.getAvTransportBridge() != null)
-        {
-            device.getAvTransportBridge().play(playRequest.streamUrl, playRequest.streamMetadata);
-        }
-        else
-        {
-            log.warn("device has neither a working OpenHome radio nor AVTransport - cannot play stream {}", playRequest.streamUrl);
-        }
+        device.playStream(playRequest);
     }
 
 }

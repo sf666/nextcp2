@@ -1,8 +1,10 @@
 package nextcp.ai.mcp;
 
 import java.util.Collection;
+import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.tool.annotation.Tool;
@@ -17,10 +19,12 @@ import nextcp.dto.McpConfig;
 import nextcp.dto.MediaRendererDto;
 import nextcp.dto.MediaServerDto;
 import nextcp.dto.ItemDto;
+import nextcp.dto.PlayRequestDto;
 import nextcp.rest.DtoBuilder;
 import nextcp.upnp.device.DeviceRegistry;
 import nextcp.upnp.device.mediarenderer.MediaRendererDevice;
 import nextcp.upnp.device.mediaserver.MediaServerDevice;
+import nextcp.util.FailureReason;
 
 /**
  * Defines MCP services related to UPnP device management, such as listing
@@ -236,22 +240,96 @@ public class McpDevices {
 		}
 	}
 
-	@Tool(name = "play_radio_on_renderer", description = """
-		Plays a radio station on the selected Media Renderer. 
-		  - Don't call this tool, if no media renderer is selected yet 
-		    - use get_selected_renderer to check if a renderer is already selected
-		    - use the "select_renderer" tool first to select a renderer
-		    
-		  - Don't call this tool, if no media server is selected yet 
-		    - use selected_server to check if a server is already selected
-		    - use the "select_server" tool first to select a server
+	@Tool(name = "search_radio_on_server", description = """
+		Searches the selected Media Server for playable radio stations by name using UPnP ContentDirectory Search.
+		Returns up to ten matches ordered by star rating. This tool only searches and never starts playback.
+		Use selected_server or select_server to check or set the Media Server if needed.
+		""")
+	public String searchRadioStations(@ToolParam(description = "The station name or part of it", required = true) String stationName) {
+		try {
+			return findRadioStations(stationName).stream().limit(10).map(this::describeStation).collect(Collectors.joining("\n"));
+		} catch (IllegalArgumentException | IllegalStateException e) {
+			return e.getMessage();
+		}
+	}
 
-		Use this tool when:
-	      - The user asks to play a specific radio station which doen't matches to a preset on the selected Media Renderer.
-	""")
-	public String playRadioStation(@ToolParam(description = "The radio station to play by station name. ", required = true) String stationName) {
-		log.info("Command received: play_radio_on_renderer. Play radio station {} from media server.", stationName);
-		return "ok";
+	@Tool(name = "play_radio_on_renderer", description = """
+		Use this tool when the user asks to play a named radio station. It searches the selected Media Server for
+		UPnP audioBroadcast items and plays the highest-rated match on the selected Media Renderer. Pass the station
+		name as spoken, including when the word order differs from the catalog. No separate search tool call is needed.
+		Use selected_renderer or select_renderer and selected_server or select_server if a selection is needed.
+		""")
+	public String playRadioStation(@ToolParam(description = "The name of the radio station to play", required = true) String stationName) {
+		MediaRendererDevice renderer;
+		ItemDto station;
+		try {
+			renderer = requireRadioRenderer();
+			station = findRadioStations(stationName).getFirst();
+		} catch (IllegalArgumentException | IllegalStateException e) {
+			return e.getMessage();
+		}
+
+		try {
+			var request = new PlayRequestDto(renderer.getAsDto(), station.streamingURL, station.currentTrackMetadata);
+			if (renderer.playStream(request)) {
+				return message("mcp.radio.play.accepted", describeStation(station), renderer.getFriendlyName());
+			}
+			return message("mcp.radio.play.unavailable", station.title, renderer.getFriendlyName());
+		} catch (RuntimeException e) {
+			String reason = FailureReason.of(e);
+			log.warn("Radio playback failed on {}: {}", renderer.getFriendlyName(), reason);
+			return message("mcp.radio.play.failed", station.title, renderer.getFriendlyName(), reason);
+		}
+	}
+
+	private MediaRendererDevice requireRadioRenderer() {
+		McpConfig mcp = getMcpConfig();
+		MediaRendererDevice selected = selectedMediaRenderer;
+		String udn = selected == null ? (mcp == null ? null : mcp.selectedRendererUdn) : selected.getUdnAsString();
+		if (udn == null || udn.isBlank()) {
+			throw new IllegalStateException(message("mcp.device.renderer.select.noSelection.response"));
+		}
+		MediaRendererDevice renderer = resolveRendererByUdn(udn);
+		if (renderer == null) {
+			throw new IllegalStateException(message("mcp.device.renderer.select.notFound.response", selected == null ? udn : selected.getFriendlyName()));
+		}
+		return renderer;
+	}
+
+	private List<ItemDto> findRadioStations(String stationName) {
+		if (stationName == null || stationName.isBlank()) {
+			throw new IllegalArgumentException(message("mcp.radio.search.nameRequired"));
+		}
+		McpConfig mcp = getMcpConfig();
+		MediaServerDevice selected = selectedMediaServer;
+		String udn = selected == null ? (mcp == null ? null : mcp.selectedServerUdn) : selected.getUdnAsString();
+		if (udn == null || udn.isBlank()) {
+			throw new IllegalStateException(message("mcp.device.server.select.noSelection.response"));
+		}
+		MediaServerDevice server = resolveServerByUdn(udn);
+		if (server == null) {
+			throw new IllegalStateException(message("mcp.device.server.select.notFound.response", selected == null ? udn : selected.getFriendlyName()));
+		}
+		List<ItemDto> stations;
+		try {
+			stations = server.findRadioBroadcasts(stationName);
+		} catch (RuntimeException e) {
+			String reason = FailureReason.of(e);
+			log.warn("Radio search failed on {}: {}", server.getFriendlyName(), reason);
+			throw new IllegalStateException(message("mcp.radio.search.failed", server.getFriendlyName(), reason), e);
+		}
+		if (stations.isEmpty()) {
+			throw new IllegalStateException(message("mcp.radio.search.noMatch", stationName, server.getFriendlyName()));
+		}
+		return stations;
+	}
+
+	private String describeStation(ItemDto station) {
+		return station.rating == null ? station.title : message("mcp.radio.search.ratedStation", station.title, station.rating);
+	}
+
+	private String message(String key, Object... args) {
+		return messageSource.getMessage(key, args, Locale.ROOT);
 	}
 	
 	@Tool(name = "play_preset_radio_on_renderer", description = """

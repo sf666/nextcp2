@@ -110,6 +110,10 @@ public class MediaServerDevice extends BaseDevice {
 		return searchSupportDelegate.quickSearch(searchRequest);
 	}
 
+	public List<ItemDto> findRadioBroadcasts(String stationName) {
+		return searchSupportDelegate.findRadioBroadcasts(stationName);
+	}
+
 	public SearchResultDto searchAllItems(SearchRequestDto searchRequest) {
 		return searchSupportDelegate.searchAllItems(searchRequest);
 	}

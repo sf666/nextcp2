@@ -64,6 +64,7 @@ import nextcp.upnp.modelGen.schemasupnporg.aVTransport1.AVTransportService;
 import nextcp.upnp.modelGen.schemasupnporg.connectionManager1.ConnectionManagerService;
 import nextcp.upnp.modelGen.schemasupnporg.renderingControl2.RenderingControlService;
 import nextcp.util.BackendException;
+import nextcp.util.FailureReason;
 
 /**
  * This class represents s device and it's capabilities.
@@ -1063,11 +1064,10 @@ public class MediaRendererDevice extends BaseDevice implements ISchedulerService
         return sinkProtocolInfo;
     }
 
-    public void playStream(PlayRequestDto playRequest) {
+    public boolean playStream(PlayRequestDto playRequest) {
         preparePlayback(playRequest);
-        if (hasRadioService())
+        if (hasRadioService() && !isRadioPlayUnsupported())
         {
-            log.debug("playing stream via OpenHome Radio: {}", playRequest.streamUrl);
             try
             {
                 if (hasProductService())
@@ -1075,28 +1075,21 @@ public class MediaRendererDevice extends BaseDevice implements ISchedulerService
                 	log.debug("switching to Radio source for device {}", getFriendlyName());
                     getProductService().switchToSource("Radio");
                 }
-                getRadioServiceBridge().playStream(playRequest.streamUrl, playRequest.streamMetadata);
-                return;
+                return getRadioServiceBridge().playStream(playRequest.streamUrl, playRequest.streamMetadata);
             }
             catch (Exception e)
             {
-                log.warn("OpenHome Radio play failed for {} ({}); falling back to AVTransport", playRequest.streamUrl, e.getMessage());
-            	playStreamFallback(playRequest);
+                setRadioPlayUnsupported(true);
+                log.warn("OpenHome Radio play failed on {} ({}); falling back to AVTransport", getFriendlyName(), FailureReason.of(e));
             }
-        } else {
-        	playStreamFallback(playRequest);
         }
-	}
-	
-	private void playStreamFallback(PlayRequestDto playRequest) {
-        log.debug("playing stream via AVTransport: {}", playRequest.streamUrl);
-        if (getAvTransportBridge() != null)
+        Upnp_AVTransportBridge bridge = getAvTransportBridge();
+        if (bridge != null)
         {
-            getAvTransportBridge().play(playRequest.streamUrl, playRequest.streamMetadata);
+            bridge.play(playRequest.streamUrl, playRequest.streamMetadata);
+            return true;
         }
-        else
-        {
-            log.warn("device has neither a working OpenHome radio nor AVTransport - cannot play stream {}", playRequest.streamUrl);
-        }        	
-	}
+        log.warn("{} has neither a working OpenHome Radio service nor AVTransport", getFriendlyName());
+        return false;
+    }
 }

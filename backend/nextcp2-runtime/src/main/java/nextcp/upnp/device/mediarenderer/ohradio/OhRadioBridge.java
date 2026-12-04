@@ -80,7 +80,7 @@ public class OhRadioBridge implements IRadioService, ITransport
     }
 
     @Override
-    public void playStream(String uri, String metadata)
+    public boolean playStream(String uri, String metadata)
     {
         logIncomingMetadata(metadata);
 
@@ -88,15 +88,7 @@ public class OhRadioBridge implements IRadioService, ITransport
         //   1) OpenHome Transport service (Transport.PlayAs, Mode "single").
         //   2) Legacy OpenHome Radio service (SetChannel + Play).
         //   3) AVTransport (SetAVTransportURI + Play), as before.
-        if (tryPlayViaTransport(uri, metadata))
-        {
-            return;
-        }
-        if (tryPlayViaRadioService(uri, metadata))
-        {
-            return;
-        }
-        playViaAvTransport(uri, metadata);
+        return tryPlayViaTransport(uri, metadata) || tryPlayViaRadioService(uri, metadata) || playViaAvTransport(uri, metadata);
     }
 
     private void logIncomingMetadata(String metadata)
@@ -214,17 +206,16 @@ public class OhRadioBridge implements IRadioService, ITransport
     /**
      * Attempt 3 (last resort): AVTransport SetAVTransportURI + Play.
      */
-    private void playViaAvTransport(String uri, String metadata)
+    private boolean playViaAvTransport(String uri, String metadata)
     {
         if (device.getAvTransportBridge() != null)
         {
             log.info("playStream: playing via AVTransport: {}", uri);
             device.getAvTransportBridge().play(uri, metadata);
+            return true;
         }
-        else
-        {
-            log.warn("playStream: device has neither a working Transport/Radio service nor AVTransport - cannot play stream {}", uri);
-        }
+        log.warn("playStream: device has neither a working Transport/Radio service nor AVTransport");
+        return false;
     }
 
 

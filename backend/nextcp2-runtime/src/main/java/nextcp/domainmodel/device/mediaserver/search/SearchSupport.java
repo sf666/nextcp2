@@ -1,10 +1,17 @@
 package nextcp.domainmodel.device.mediaserver.search;
 
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import org.apache.commons.lang3.StringUtils;
 import org.jupnp.support.model.DIDLContent;
 import org.jupnp.support.model.container.Container;
+import org.jupnp.support.model.item.AudioBroadcast;
 import org.jupnp.support.model.item.Item;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -31,6 +38,8 @@ public class SearchSupport
     private static final int RATING_LIKED = 5;
 
     private static final String UPNP_RATING = "upnp:rating";
+    private static final String AUDIO_BROADCAST_CLASS = AudioBroadcast.CLASS.getValue();
+    private static final Pattern WORD_SEPARATOR = Pattern.compile("[^\\p{L}\\p{N}]+");
 
     private ContentDirectoryService contentDirectoryService = null;
     private DidlContent didlContent = new DidlContent();
@@ -65,6 +74,89 @@ public class SearchSupport
     public boolean supportsRatingSearch()
     {
         return searchCaps != null && searchCaps.toLowerCase().contains(UPNP_RATING);
+    }
+
+    /** Finds playable broadcasts, ordered by user rating and then by title match. */
+    public List<ItemDto> findRadioBroadcasts(String stationName)
+    {
+        String title = StringUtils.normalizeSpace(stationName);
+        if (StringUtils.isBlank(title))
+        {
+            return List.of();
+        }
+
+        Set<String> words = stationWords(title);
+        List<ItemDto> matches = searchRadioBroadcasts(title);
+        matches.removeIf(item -> !StringUtils.containsIgnoreCase(item.title, title));
+        if (matches.isEmpty() && words.size() > 1)
+        {
+            // A spoken name can have the right words in a different order from the catalog.
+            String keyword = words.stream().max(Comparator.comparingInt(String::length)
+                .thenComparing(Comparator.naturalOrder())).orElseThrow();
+            matches = searchRadioBroadcasts(keyword);
+            matches.removeIf(item -> !stationWords(item.title).containsAll(words));
+        }
+
+        matches.sort(Comparator.<ItemDto>comparingInt(item -> item.rating == null ? -1 : item.rating).reversed()
+            .thenComparing(item -> !title.equalsIgnoreCase(item.title))
+            .thenComparing(item -> !words.equals(stationWords(item.title)))
+            .thenComparing(item -> item.title, String.CASE_INSENSITIVE_ORDER)
+            .thenComparing(item -> item.objectID, Comparator.nullsLast(Comparator.naturalOrder())));
+        Set<String> seenUrls = new HashSet<>();
+        return matches.stream().filter(item -> seenUrls.add(item.streamingURL)).toList();
+    }
+
+    private static Set<String> stationWords(String title)
+    {
+        return WORD_SEPARATOR.splitAsStream(title.toLowerCase(Locale.ROOT))
+            .filter(word -> !word.isEmpty()).collect(Collectors.toSet());
+    }
+
+    private List<ItemDto> searchRadioBroadcasts(String title)
+    {
+        SearchInput input = new SearchInput();
+        input.ContainerID = "0";
+        input.SearchCriteria = "upnp:class = \"%s\" and dc:title contains \"%s\""
+            .formatted(AUDIO_BROADCAST_CLASS, title.replace("\"", "\"\""));
+        input.Filter = "*";
+        input.StartingIndex = 0L;
+        input.RequestedCount = 0L;
+        input.SortCriteria = "";
+
+        SearchOutput output = contentDirectoryService.search(input);
+        DIDLContent didl;
+        try
+        {
+            didl = didlContent.generateDidlContent(output == null ? null : output.Result);
+        }
+        catch (Exception e)
+        {
+            throw new IllegalStateException("The media server returned an invalid radio search result.", e);
+        }
+        if (didl == null)
+        {
+            throw new IllegalStateException("The media server returned an invalid radio search result.");
+        }
+
+        List<ItemDto> matches = new ArrayList<>();
+        for (Item result : didl.getItems())
+        {
+            if (result.getClazz() == null || StringUtils.isBlank(result.getTitle()))
+            {
+                continue;
+            }
+            String objectClass = result.getClazz().getValue();
+            if (!AUDIO_BROADCAST_CLASS.equals(objectClass) && !StringUtils.startsWith(objectClass, AUDIO_BROADCAST_CLASS + "."))
+            {
+                continue;
+            }
+            ItemDto item = mediaServerDevice.getDtoBuilder().buildItemDto(result, mediaServerDevice.getUdnAsString());
+            if (StringUtils.isNotBlank(item.streamingURL))
+            {
+                matches.add(item);
+            }
+        }
+        return matches;
     }
 
     /**
