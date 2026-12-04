@@ -1,6 +1,7 @@
 package nextcp.ai.mcp;
 
 import java.util.Collection;
+import java.util.Locale;
 import java.util.Objects;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -47,9 +48,6 @@ public class McpDevices {
 
 	@Autowired
 	private MessageSource messageSource;
-
-	@Autowired
-	private McpLocale mcpLocale;
 
 	@Autowired
 	private Config config;
@@ -147,17 +145,16 @@ public class McpDevices {
 		// Refresh from registry in case the device was persisted but only just discovered.
 		MediaRendererDto current = getSelectedMediaRendererDto();
 		if (current == null) {
-			return messageSource.getMessage("mcp.device.renderer.select.noSelection.response", null, mcpLocale.getCurrentLocale());
+			return messageSource.getMessage("mcp.device.renderer.select.noSelection.response", null, Locale.ROOT);
 		}
 
 		var found = deviceRegistry.getAvailableMediaRenderer().stream().filter(renderer -> renderer.getUdnAsString().equals(current.udn))
 			.findFirst();
 
 		if (found.isPresent()) {
-			return messageSource.getMessage("mcp.device.renderer.select.response", new Object[] { current.friendlyName }, mcpLocale.getCurrentLocale());
+			return messageSource.getMessage("mcp.device.renderer.select.response", new Object[] { current.friendlyName }, Locale.ROOT);
 		} else {
-			return messageSource.getMessage("mcp.device.renderer.select.notFound.response", new Object[] { current.friendlyName },
-				mcpLocale.getCurrentLocale());
+			return messageSource.getMessage("mcp.device.renderer.select.notFound.response", new Object[] { current.friendlyName }, Locale.ROOT);
 		}
 	}
 
@@ -171,13 +168,13 @@ public class McpDevices {
 		if (found.isPresent()) {
 			selectedMediaRenderer = found.get();
 			persistRendererUdn(selectedMediaRenderer.getUdnAsString());
-			return messageSource.getMessage("mcp.device.renderer.select.response", new Object[] { selectedMediaRenderer.getFriendlyName() }, mcpLocale.getCurrentLocale());
+			return messageSource.getMessage("mcp.device.renderer.select.response",
+				new Object[] { selectedMediaRenderer.getFriendlyName() }, Locale.ROOT);
 		} else {
 			// Unknown UDN; produce a friendly response using the requested UDN so
 			// the LLM can see what it tried to select. Existing selection stays
 			// untouched - we don't clear a valid selection on a typo.
-			return messageSource.getMessage("mcp.device.renderer.select.notFound.response", new Object[] { udn },
-				mcpLocale.getCurrentLocale());
+			return messageSource.getMessage("mcp.device.renderer.select.notFound.response", new Object[] { udn }, Locale.ROOT);
 		}
 	}
 
@@ -208,17 +205,16 @@ public class McpDevices {
 
 		MediaServerDto current = getSelectedMediaServerDto();
 		if (current == null) {
-			return messageSource.getMessage("mcp.device.server.select.noSelection.response", null, mcpLocale.getCurrentLocale());
+			return messageSource.getMessage("mcp.device.server.select.noSelection.response", null, Locale.ROOT);
 		}
 
 		var found = deviceRegistry.getAvailableMediaServer().stream().filter(server -> server.getUdnAsString().equals(current.udn))
 			.findFirst();
 
 		if (found.isPresent()) {
-			return messageSource.getMessage("mcp.device.server.select.response", new Object[] { current.friendlyName }, mcpLocale.getCurrentLocale());
+			return messageSource.getMessage("mcp.device.server.select.response", new Object[] { current.friendlyName }, Locale.ROOT);
 		} else {
-			return messageSource.getMessage("mcp.device.server.select.notFound.response", new Object[] { current.friendlyName },
-				mcpLocale.getCurrentLocale());
+			return messageSource.getMessage("mcp.device.server.select.notFound.response", new Object[] { current.friendlyName }, Locale.ROOT);
 		}
 	}
 
@@ -232,11 +228,11 @@ public class McpDevices {
 		if (found.isPresent()) {
 			selectedMediaServer = found.get();
 			persistServerUdn(selectedMediaServer.getUdnAsString());
-			return messageSource.getMessage("mcp.device.server.select.response", new Object[] { selectedMediaServer.getFriendlyName() }, mcpLocale.getCurrentLocale());
+			return messageSource.getMessage("mcp.device.server.select.response",
+				new Object[] { selectedMediaServer.getFriendlyName() }, Locale.ROOT);
 		} else {
 			// Unknown UDN; keep existing selection intact.
-			return messageSource.getMessage("mcp.device.server.select.notFound.response", new Object[] { udn },
-				mcpLocale.getCurrentLocale());
+			return messageSource.getMessage("mcp.device.server.select.notFound.response", new Object[] { udn }, Locale.ROOT);
 		}
 	}
 

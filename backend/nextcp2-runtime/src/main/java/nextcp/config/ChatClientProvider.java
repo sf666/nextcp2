@@ -48,12 +48,7 @@ public class ChatClientProvider {
 			3. Device Management: Use your available MCP tools to switch between different Media Renderers and Media Servers.
 
 			LANGUAGE HANDLING:
-			Before performing any other action, detect the language of the user's input.
-			- If the user writes in English, call the 'select_language' tool with the parameter "EN".
-			- If the user writes in German, call the 'select_language' tool with the parameter "DE".
-			- Only the language codes EN and DE are supported. For any other language, default to EN.
-			- You may skip calling 'select_language' if the input language clearly matches the language already returned by 'selected_language' in this conversation; do not call it repeatedly for every message.
-			- Always produce your final user-facing response in the detected input language, regardless of the language used in tool responses.
+			Respond in the language of the user's input, regardless of the language used in tool responses.
 
 			SPEECH OUTPUT CONSTRAINT:
 			Acknowledge the successful execution of any action in a single, extremely brief sentence suitable for text-to-speech output.
@@ -107,7 +102,7 @@ public class ChatClientProvider {
 	private ChatClient buildChatClient(ChatModel chatModel, AiConfig aiConfig) {
 		ChatClient.Builder builder = ChatClient.builder(chatModel).defaultSystem(SYSTEM_PROMPT);
 		if (shouldSendTools(aiConfig)) {
-			// Register nextCP's own MCP tools (device / language control) with the request.
+			// Register nextCP's device tools with the request.
 			builder.defaultTools(upnpControlPointTools);
 		} else {
 			// Do not send our tools, so an OpenAI-compatible server (e.g. OpenWebUI) can

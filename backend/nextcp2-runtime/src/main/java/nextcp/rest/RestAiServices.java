@@ -1,6 +1,7 @@
 package nextcp.rest;
 
 import java.io.IOException;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 
@@ -22,7 +23,6 @@ import nextcp.ai.BudgetExceededException;
 import nextcp.ai.ChatHistoryService;
 import nextcp.ai.ModelUnavailableException;
 import nextcp.ai.ServiceUnreachableException;
-import nextcp.ai.mcp.McpLocale;
 import nextcp.dto.ChatHistoryDto;
 import nextcp.dto.SelectedDevicesDto;
 
@@ -39,9 +39,6 @@ public class RestAiServices {
 
 	@Autowired
 	private MessageSource messageSource;
-
-	@Autowired
-	private McpLocale mcpLocale;
 
 	@Autowired
 	private ChatHistoryService chatHistoryService;
@@ -82,7 +79,7 @@ public class RestAiServices {
 	}
 
 	@PostMapping(value = "/doAction", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-	public SseEmitter sendTextToGemini(@RequestBody String userText) {
+	public SseEmitter sendTextToGemini(@RequestBody String userText, Locale locale) {
 		SseEmitter emitter = new SseEmitter(120000L);
 
 		// Record the exchange in the history BEFORE kicking off the async task.
@@ -101,14 +98,14 @@ public class RestAiServices {
 				// AI provider quota / budget exhausted - report a friendly,
 				// localized message to the caller instead of leaking the stack trace.
 				log.warn("AI request rejected: budget/quota exceeded. {}", e.getMessage());
-				String friendly = messageSource.getMessage("mcp.ai.budgetExceeded.response", null, mcpLocale.getCurrentLocale());
+				String friendly = messageSource.getMessage("mcp.ai.budgetExceeded.response", null, locale);
 				chatHistoryService.failExchange(assistantId, friendly);
 				sendErrorResponse(emitter, friendly, e);
 			} catch (ModelUnavailableException e) {
 				// AI model temporarily overloaded / unavailable (e.g. HTTP 503).
 				// Report a friendly, retryable message instead of leaking the stack trace.
 				log.warn("AI request failed: model temporarily unavailable. {}", e.getMessage());
-				String friendly = messageSource.getMessage("mcp.ai.modelUnavailable.response", null, mcpLocale.getCurrentLocale());
+				String friendly = messageSource.getMessage("mcp.ai.modelUnavailable.response", null, locale);
 				chatHistoryService.failExchange(assistantId, friendly);
 				sendErrorResponse(emitter, friendly, e);
 			} catch (ServiceUnreachableException e) {
@@ -116,7 +113,7 @@ public class RestAiServices {
 				// server is not running). Report a friendly, retryable message instead
 				// of leaking a raw connection stack trace.
 				log.warn("AI request failed: endpoint not reachable. {}", e.getMessage());
-				String friendly = messageSource.getMessage("mcp.ai.unreachable.response", null, mcpLocale.getCurrentLocale());
+				String friendly = messageSource.getMessage("mcp.ai.unreachable.response", null, locale);
 				chatHistoryService.failExchange(assistantId, friendly);
 				sendErrorResponse(emitter, friendly, e);
 			} catch (Exception e) {
