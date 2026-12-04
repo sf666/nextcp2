@@ -161,11 +161,11 @@ If you already operate a reverse proxy such as Traefik (for TLS termination, a s
 
 ### Keep the container on the host network
 
-nextCP/2 must stay on `network_mode: host`. UPnP discovery (SSDP multicast), GENA event callbacks and the audio stream server all talk directly to renderers and media servers on your LAN, which does not work from a bridge network. The reverse proxy therefore only fronts the **web UI on port `8085`** (and, if you use it, the `/mcp` endpoint). UPnP and streaming traffic keeps flowing directly over the LAN and bypasses the proxy — leave the `Bind Interface Stream Server` setting pointing at your host interface as described above. Do not try to route the stream server through the proxy.
+nextCP/2 must stay on `network_mode: host`. UPnP discovery (SSDP multicast), GENA event callbacks and the audio stream server all talk directly to renderers and media servers on your LAN, which does not work from a bridge network. The reverse proxy therefore only fronts the **web UI on port `8085`**. UPnP and streaming traffic keeps flowing directly over the LAN and bypasses the proxy — leave the `Bind Interface Stream Server` setting pointing at your host interface as described above. Do not try to route the stream server through the proxy. Use an OAuth-validating gateway for public MCP access. [MCP gateway setup](/nextcp2/integration/mcp/)
 
 ### Trust the proxy's forwarded headers
 
-The connection between the proxy and nextCP/2 is plain HTTP on port `8085` — you do **not** enable HTTPS or install certificates on the container itself. When TLS terminates at the proxy, nextCP/2 must honour the `X-Forwarded-*` headers so it reconstructs the correct external scheme and host for any absolute URLs (relevant e.g. for the `/mcp` endpoint); this is what conveys the original `https` scheme across the plain-HTTP hop to the backend.
+The connection between the proxy and nextCP/2 is plain HTTP on port `8085` — you do **not** enable HTTPS or install certificates on the container itself. When TLS terminates at the proxy, nextCP/2 must honour the `X-Forwarded-*` headers so it reconstructs the correct external scheme and host for any absolute URLs; this is what conveys the original `https` scheme across the plain-HTTP hop to the backend.
 
 Enable it either in the UI under **App Settings → General Configuration → "Behind reverse proxy"**, or directly in `nextcp2Config.json`:
 

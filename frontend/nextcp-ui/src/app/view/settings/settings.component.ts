@@ -19,11 +19,15 @@ import { ConfigurationService } from './../../service/configuration.service';
 import {
   ChangeDetectionStrategy,
   Component,
+  computed,
   OnInit,
+  resource,
   signal,
   inject,
 } from '@angular/core';
-import { form, FormField } from '@angular/forms/signals';
+import { toSignal } from '@angular/core/rxjs-interop';
+import { catchError, of } from 'rxjs';
+import { form, FormField, maxLength, required } from '@angular/forms/signals';
 import { LayoutService } from 'src/app/service/layout.service';
 import { LocalPlayerService } from 'src/app/service/local-player.service';
 import { MatSlideToggleModule } from '@angular/material/slide-toggle';
@@ -95,8 +99,60 @@ export class SettingsComponent implements OnInit {
   // A signal, because the dialog answers asynchronously and OnPush would not notice a plain field.
   private pendingDriverSave = signal<ReadonlySet<string>>(new Set<string>());
 
-  // Open state of the AI model combobox (free text + full clickable list).
-  modelDropdownOpen = signal(false);
+  protected readonly mcpServer = toSignal(
+    this.configService.getMcpServerInfo().pipe(catchError(() => of(null))),
+  );
+
+  private readonly oauthCredentialEndpoint = computed(() => {
+    const issuer = this.mcpServer()?.issuer;
+    if (!issuer) {
+      return undefined;
+    }
+    try {
+      const url = new URL(issuer);
+      const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+      if (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback)) {
+        return undefined;
+      }
+      url.pathname = url.pathname.replace(/\/$/, '') + '/admin/credentials';
+      url.search = '';
+      url.hash = '';
+      return url.href;
+    } catch {
+      return undefined;
+    }
+  });
+
+  protected readonly oauthAccount = resource<{ username: string }, string | undefined>({
+    params: () => this.oauthCredentialEndpoint(),
+    loader: async ({ params, abortSignal }) => {
+      const response = await fetch(params, {
+        credentials: 'omit',
+        redirect: 'error',
+        signal: abortSignal,
+      });
+      if (!response.ok) {
+        throw new Error('OAuth credential settings are unavailable.');
+      }
+      return response.json();
+    },
+  });
+
+  private readonly oauthCredentialValues = signal({
+    currentPassword: '',
+    username: '',
+    password: '',
+    clientSecret: '',
+  });
+  protected readonly oauthCredentialForm = form(this.oauthCredentialValues, (fields) => {
+    required(fields.currentPassword);
+    maxLength(fields.currentPassword, 1024);
+    maxLength(fields.username, 128);
+    maxLength(fields.password, 1024);
+    maxLength(fields.clientSecret, 1024);
+  });
+  protected readonly savingOAuthCredentials = signal(false);
+  protected readonly oauthFeedback = signal<{ text: string; error: boolean } | null>(null);
 
   // Signal Forms Setup
   settingsModel = signal<SettingsFormModel>({
@@ -137,12 +193,56 @@ export class SettingsComponent implements OnInit {
 
   ngOnInit(): void {
     this.layoutService.setFramedViewWithoutNavbar();
+  }
 
-    if (this.configService.aiModels().length === 0) {
-      this.configService.listAiModels();
+  protected async saveOAuthCredentials(): Promise<void> {
+    const endpoint = this.oauthCredentialEndpoint();
+    if (!endpoint || this.savingOAuthCredentials()) {
+      return;
     }
-    if (this.configService.aiTools().length === 0) {
-      this.configService.listAiTools();
+    const values = this.oauthCredentialValues();
+    if (!values.currentPassword || ![values.username, values.password, values.clientSecret].some((value) => value.trim())) {
+      this.oauthFeedback.set({ text: 'Enter the current password and at least one new value.', error: true });
+      return;
+    }
+    if (this.oauthCredentialForm().invalid()) {
+      this.oauthFeedback.set({ text: 'Check the values you entered.', error: true });
+      return;
+    }
+    this.oauthFeedback.set(null);
+    this.savingOAuthCredentials.set(true);
+    try {
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(values),
+        credentials: 'omit',
+        redirect: 'error',
+      });
+      if (response.ok) {
+        this.oauthAccount.set(await response.json());
+        this.oauthCredentialValues.set({ currentPassword: '', username: '', password: '', clientSecret: '' });
+        this.oauthFeedback.set({
+          text: values.clientSecret.trim()
+            ? 'Saved. Update the client secret in ChatGPT or any other connected MCP client.'
+            : 'OAuth credentials saved.',
+          error: false,
+        });
+        return;
+      }
+      const messages: Record<number, string> = {
+        400: 'Check the values you entered.',
+        401: 'The current password is incorrect.',
+        409: 'The credentials were updated elsewhere. Check the current values and try again.',
+      };
+      this.oauthFeedback.set({ text: messages[response.status] ?? 'Could not save OAuth credentials.', error: true });
+      if (response.status === 409) {
+        this.oauthAccount.reload();
+      }
+    } catch {
+      this.oauthFeedback.set({ text: 'Could not reach the OAuth credential service.', error: true });
+    } finally {
+      this.savingOAuthCredentials.set(false);
     }
   }
 
@@ -293,129 +393,6 @@ export class SettingsComponent implements OnInit {
 
   setReloadOnFocusEnabled(enabled: boolean): void {
     this.appVisibilityService.setReloadOnFocusEnabled(enabled);
-  }
-
-  saveAiConfig(): void {
-    this.configService.saveAiConfig();
-  }
-
-  // Discards unsaved AI form edits and restores the persisted configuration.
-  resetAiConfig(): void {
-    this.configService.resetAiConfig();
-  }
-
-  // Provider options from the backend, including the currently configured value
-  // (so a legacy/custom provider is never silently dropped from the dropdown).
-  aiProviderOptions(): string[] {
-    return this.mergeCurrent(
-      this.configService.aiProviders(),
-      this.configService.aiConfig.aiProvider,
-    );
-  }
-
-  // Model options for the current provider, including the currently configured model.
-  aiModelOptions(): string[] {
-    return this.mergeCurrent(
-      this.configService.aiModels(),
-      this.configService.aiConfig.aiModel,
-    );
-  }
-
-  // Options shown in the open combobox panel. Shows the full list when the field
-  // is empty or holds an exact selection; filters by substring while typing a new
-  // term; falls back to the full list when nothing matches (free text).
-  filteredModelOptions(): string[] {
-    const all = this.aiModelOptions();
-    const current = (this.configService.aiConfig.aiModel ?? '')
-      .trim()
-      .toLowerCase();
-    if (!current || all.some((o) => o.toLowerCase() === current)) {
-      return all;
-    }
-    const filtered = all.filter((o) => o.toLowerCase().includes(current));
-    return filtered.length > 0 ? filtered : all;
-  }
-
-  openModelDropdown(): void {
-    this.modelDropdownOpen.set(true);
-  }
-
-  closeModelDropdown(): void {
-    this.modelDropdownOpen.set(false);
-  }
-
-  toggleModelDropdown(): void {
-    this.modelDropdownOpen.update((open) => !open);
-  }
-
-  // Picks a model from the list (free text in the input stays possible).
-  selectModel(model: string): void {
-    this.configService.aiConfig.aiModel = model;
-    this.modelDropdownOpen.set(false);
-  }
-
-  // Applies an AI provider change: the old provider's form values are kept in its
-  // profile, the new provider's profile is restored and the lists are reloaded.
-  onAiProviderChange(provider: string): void {
-    this.configService.switchAiProvider(provider);
-  }
-
-  // Whether the Google provider is selected (base URL does not apply then).
-  isGoogleProvider(): boolean {
-    return (
-      (this.configService.aiConfig.aiProvider ?? '').toLowerCase() === 'google'
-    );
-  }
-
-  // Reloads the model/tool lists, e.g. after the base URL or API key was edited.
-  reloadAiTools(): void {
-    this.configService.listAiModels();
-    this.configService.listAiTools();
-  }
-
-  // Whether the given server-side tool is part of the configured aiToolIds.
-  // The wildcard '*' selects every tool offered by the server.
-  isAiToolSelected(toolId: string): boolean {
-    const value = (this.configService.aiConfig.aiToolIds ?? '').trim();
-    if (value === '*') {
-      return true;
-    }
-    return this.parseAiToolIds(value).includes(toolId);
-  }
-
-  // Adds or removes a tool id from aiToolIds. A configured wildcard is
-  // materialized into the explicit list of all server tools first.
-  toggleAiTool(toolId: string, checked: boolean): void {
-    const value = (this.configService.aiConfig.aiToolIds ?? '').trim();
-    let selected =
-      value === '*'
-        ? this.configService.aiTools().map((t) => t.id)
-        : this.parseAiToolIds(value);
-
-    if (checked && !selected.includes(toolId)) {
-      selected = [...selected, toolId];
-    } else if (!checked) {
-      selected = selected.filter((id) => id !== toolId);
-    }
-    this.configService.aiConfig.aiToolIds = selected.join(',');
-  }
-
-  private parseAiToolIds(value: string): string[] {
-    return value
-      .split(',')
-      .map((id) => id.trim())
-      .filter((id) => id.length > 0);
-  }
-
-  private mergeCurrent(
-    list: string[],
-    current: string | null | undefined,
-  ): string[] {
-    const result = [...(list ?? [])];
-    if (current && !result.includes(current)) {
-      result.unshift(current);
-    }
-    return result;
   }
 
   saveMusicBrainzConfig(): void {

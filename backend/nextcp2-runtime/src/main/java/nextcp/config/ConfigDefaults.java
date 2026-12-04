@@ -5,9 +5,9 @@ import java.util.ArrayList;
 import org.apache.commons.lang.StringUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import nextcp.dto.AiConfig;
 import nextcp.dto.AudioAddictConfig;
 import nextcp.dto.Config;
+import nextcp.dto.McpConfig;
 import nextcp.dto.MusicbrainzSupport;
 import nextcp.dto.SpotifyConfigDto;
 
@@ -23,51 +23,14 @@ public class ConfigDefaults
             config.spotifyConfig.clientId = "07c3ea9a85b045b09f0dea60b83fb949";
         }
     	
-        if (config.aiConfig == null)
-        {
-            config.aiConfig = new AiConfig();
-            config.aiConfig.aiEnabled = true;
-            // Send nextCP's own MCP tools by default (previous behavior).
-            config.aiConfig.aiSendTools = true;
-            // Conversation memory off by default (each message handled statelessly).
-            config.aiConfig.aiConversationMemory = false;
-            config.aiConfig.aiProvider = "google";
-            config.aiConfig.aiApiKey = "your-api-key";
-            config.aiConfig.aiModel = "gemini-3.5-flash";
-            // Only used by OpenAI-compatible providers (e.g. openwebui); empty for google.
-            // Must include the full path prefix, e.g. http://host:3000/v1 for OpenWebUI.
-            config.aiConfig.aiBaseUrl = "";
-        }
-        else if (StringUtils.isBlank(config.spotifyConfig.clientId))
+        if (StringUtils.isBlank(config.spotifyConfig.clientId))
         {
             config.spotifyConfig.clientId = "07c3ea9a85b045b09f0dea60b83fb949";
         }
-        if (config.aiConfig != null && config.aiConfig.aiBaseUrl == null)
+
+        if (config.mcpConfig == null)
         {
-            // Backfill for configs written before the OpenAI-compatible provider support was added.
-            config.aiConfig.aiBaseUrl = "";
-        }
-        if (config.aiConfig != null && config.aiConfig.aiSendTools == null)
-        {
-            // Backfill for configs written before the send-tools switch was added.
-            config.aiConfig.aiSendTools = true;
-        }
-        if (config.aiConfig != null && config.aiConfig.aiConversationMemory == null)
-        {
-            // Backfill for configs written before the conversation-memory switch was added.
-            config.aiConfig.aiConversationMemory = false;
-        }
-        if (config.aiConfig != null && config.aiConfig.aiProviderProfiles == null)
-        {
-            // Backfill for configs written before per-provider profiles were added.
-            config.aiConfig.aiProviderProfiles = new ArrayList<>();
-        }
-        if (config.aiConfig != null && "openwebui".equalsIgnoreCase(config.aiConfig.aiProvider))
-        {
-            // 'openwebui' is reached via the canonical 'openai' provider plus its base URL.
-            // Migrate the stored value so the UI shows a single, non-redundant provider option.
-            log.info("Migrating legacy aiProvider 'openwebui' to canonical 'openai'.");
-            config.aiConfig.aiProvider = "openai";
+            config.mcpConfig = new McpConfig();
         }
 
         if (config.radioStation == null)

@@ -27,7 +27,6 @@ public class ApplicationConfig
     public Long nextPageAfter;
     public String pathToRestartScript;
     public String upnpBindInterface;
-    public Integer chatHistorySize;
     public Boolean behindReverseProxy;
     public Integer sseHeartbeatSeconds;
     public Boolean localPlayerPreTranscodeEnabled;
@@ -42,7 +41,7 @@ public class ApplicationConfig
     {
     }
 
-    public ApplicationConfig(Boolean generateUpnpCode, String generateUpnpCodePath, String libraryPath, Integer embeddedServerPort, Integer embeddedServerSslPort, String embeddedServerSslP12Keystore, String embeddedServerSslP12KeystorePassword, Long sseEmitterTimeout, String loggingConfigFile, Long globalSearchDelay, String databaseFilename, Long itemsPerPage, Long nextPageAfter, String pathToRestartScript, String upnpBindInterface, Integer chatHistorySize, Boolean behindReverseProxy, Integer sseHeartbeatSeconds, Boolean localPlayerPreTranscodeEnabled, Boolean mediaPlayerEnabled, String localPlayerCacheDir, Long localPlayerCacheMaxMb, Long localPlayerCacheTtlHours, String localPlayerFormatMode, Boolean showImageItems)
+    public ApplicationConfig(Boolean generateUpnpCode, String generateUpnpCodePath, String libraryPath, Integer embeddedServerPort, Integer embeddedServerSslPort, String embeddedServerSslP12Keystore, String embeddedServerSslP12KeystorePassword, Long sseEmitterTimeout, String loggingConfigFile, Long globalSearchDelay, String databaseFilename, Long itemsPerPage, Long nextPageAfter, String pathToRestartScript, String upnpBindInterface, Boolean behindReverseProxy, Integer sseHeartbeatSeconds, Boolean localPlayerPreTranscodeEnabled, Boolean mediaPlayerEnabled, String localPlayerCacheDir, Long localPlayerCacheMaxMb, Long localPlayerCacheTtlHours, String localPlayerFormatMode, Boolean showImageItems)
     {
         this.generateUpnpCode = generateUpnpCode;
         this.generateUpnpCodePath = generateUpnpCodePath;
@@ -59,7 +58,6 @@ public class ApplicationConfig
         this.nextPageAfter = nextPageAfter;
         this.pathToRestartScript = pathToRestartScript;
         this.upnpBindInterface = upnpBindInterface;
-        this.chatHistorySize = chatHistorySize;
         this.behindReverseProxy = behindReverseProxy;
         this.sseHeartbeatSeconds = sseHeartbeatSeconds;
         this.localPlayerPreTranscodeEnabled = localPlayerPreTranscodeEnabled;
@@ -91,7 +89,6 @@ public class ApplicationConfig
         sb.append("nextPageAfter=").append(this.nextPageAfter).append(", ");
         sb.append("pathToRestartScript=").append(this.pathToRestartScript).append(", ");
         sb.append("upnpBindInterface=").append(this.upnpBindInterface).append(", ");
-        sb.append("chatHistorySize=").append(this.chatHistorySize).append(", ");
         sb.append("behindReverseProxy=").append(this.behindReverseProxy).append(", ");
         sb.append("sseHeartbeatSeconds=").append(this.sseHeartbeatSeconds).append(", ");
         sb.append("localPlayerPreTranscodeEnabled=").append(this.localPlayerPreTranscodeEnabled).append(", ");

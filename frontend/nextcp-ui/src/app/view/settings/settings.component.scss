@@ -416,6 +416,22 @@ p, h1, h2, h3, h4, h5, h6, div {
     padding       : 1.5rem;
 }
 
+.oauth-field {
+    display: grid;
+    gap: 0.4rem;
+    color: #d1d5db;
+    font-size: 0.875rem;
+
+    input {
+        width: 100%;
+        border: 1px solid #4b5563;
+        border-radius: 0.5rem;
+        padding: 0.5rem 0.65rem;
+        background: transparent;
+        color: #fff;
+    }
+}
+
 .actions-grid {
     display               : grid;
     grid-template-columns : repeat(auto-fit, minmax(15rem, 1fr));

@@ -32,7 +32,7 @@ GenericResult:
 #
 
 Config:
-   aiConfig: AiConfig
+   mcpConfig: McpConfig
    applicationConfig: ApplicationConfig
    radioStation: List<RadioStation>
    musicbrainzSupport: MusicbrainzSupport
@@ -40,28 +40,9 @@ Config:
    spotifyConfig: SpotifyConfigDto
    audioAddictConfig: AudioAddictConfig
 
-AiConfig:
-   aiEnabled: Boolean
-   aiSendTools: Boolean
-   aiConversationMemory: Boolean
-   aiProvider: String
-   aiApiKey: String
-   aiModel: String
-   aiBaseUrl: String?
-   aiToolIds: String?
-   aiProviderProfiles: List<AiProviderProfile>
+McpConfig:
    selectedRendererUdn: String?
    selectedServerUdn: String?
-
-# Stored per-provider settings so multiple providers can be configured in
-# parallel; switching the active provider restores the matching profile.
-AiProviderProfile:
-   aiProvider: String
-   aiApiKey: String?
-   aiBaseUrl: String?
-   aiModel: String?
-   aiToolIds: String?
-   aiSendTools: Boolean?
 
 MediaPlayerConfigDto:
    workdir: String
@@ -94,7 +75,6 @@ ApplicationConfig:
    nextPageAfter: Long
    pathToRestartScript: String
    upnpBindInterface: String
-   chatHistorySize: Integer
    behindReverseProxy: Boolean
    sseHeartbeatSeconds: Integer
    localPlayerPreTranscodeEnabled: Boolean
@@ -615,44 +595,14 @@ SystemInformationDto:
    time: String
 
 #
-# AI / MCP related DTOs
+# MCP server settings
 #
 
-# Supported AI providers as implemented by the backend (e.g. google, openai).
-AiProvidersDto:
-   providers: List<String>
-
-# Available models for the currently configured provider.
-AiModelsDto:
-   provider: String?
-   models: List<String>
-
-# Single server-side tool offered by the AI endpoint (e.g. OpenWebUI).
-AiToolDto:
-   id: String
-   name: String?
-
-# Tools available on the configured OpenAI-compatible endpoint.
-AiToolsDto:
-   tools: List<AiToolDto>
-
-SelectedDevicesDto:
-   mediaRenderer: MediaRendererDto
-   mediaServer: MediaServerDto
-
-# Single chat history entry. status is one of: PENDING, COMPLETE, ERROR.
-# role is one of: USER, ASSISTANT.
-ChatMessageDto:
-   id: Long
-   role: String
-   content: String
-   status: String
-   timestamp: Long
-
-# Chat history snapshot returned by the REST API; max is the configured cap.
-ChatHistoryDto:
-   messages: List<ChatMessageDto>
-   max: Integer
+McpServerInfoDto:
+   enabled: boolean
+   endpoint: String
+   resourceUrl: String
+   issuer: String
 
 #
 # Event classes

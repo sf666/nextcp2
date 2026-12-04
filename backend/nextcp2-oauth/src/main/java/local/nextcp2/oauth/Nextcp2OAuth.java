@@ -31,14 +31,13 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.context.annotation.Bean;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.core.annotation.Order;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
-import org.springframework.security.core.userdetails.User;
-import org.springframework.security.core.userdetails.UserDetailsService;
-import org.springframework.security.crypto.factory.PasswordEncoderFactories;
+import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.oauth2.core.AuthorizationGrantType;
 import org.springframework.security.oauth2.core.ClientAuthenticationMethod;
 import org.springframework.security.oauth2.server.authorization.JdbcOAuth2AuthorizationService;
@@ -52,16 +51,21 @@ import org.springframework.security.oauth2.server.authorization.settings.ClientS
 import org.springframework.security.oauth2.server.authorization.settings.TokenSettings;
 import org.springframework.security.oauth2.server.authorization.token.JwtEncodingContext;
 import org.springframework.security.oauth2.server.authorization.token.OAuth2TokenCustomizer;
-import org.springframework.security.provisioning.InMemoryUserDetailsManager;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.LoginUrlAuthenticationEntryPoint;
 import org.springframework.security.web.context.SecurityContextHolderFilter;
 import org.springframework.security.web.util.matcher.MediaTypeRequestMatcher;
 import org.springframework.web.filter.OncePerRequestFilter;
+import org.springframework.web.cors.CorsConfiguration;
+import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 import org.springframework.web.util.UriUtils;
 
 @SpringBootApplication
 public class Nextcp2OAuth {
+    private static final String CREDENTIALS_PATH = "/admin/credentials";
+    private static final String MCP_SCOPE = "nextcp2.read";
+    private static final String OFFLINE_SCOPE = "offline_access";
+
     public static void main(String[] args) {
         SpringApplication.run(Nextcp2OAuth.class, args);
     }
@@ -74,7 +78,8 @@ public class Nextcp2OAuth {
         http.oauth2AuthorizationServer(server -> {
             http.securityMatcher(server.getEndpointsMatcher());
             server.authorizationServerMetadataEndpoint(metadata -> metadata.authorizationServerMetadataCustomizer(
-                    builder -> builder.claim("authorization_response_iss_parameter_supported", true)));
+                    builder -> builder.scope(MCP_SCOPE).scope(OFFLINE_SCOPE)
+                            .claim("authorization_response_iss_parameter_supported", true)));
         });
         http.addFilterAfter(new ResourceAndIssuerFilter(resource, issuer, callback),
                 SecurityContextHolderFilter.class);
@@ -87,6 +92,28 @@ public class Nextcp2OAuth {
 
     @Bean
     @Order(2)
+    SecurityFilterChain credentialManagement(HttpSecurity http,
+            @Value("${NEXTCP2_OAUTH_UI_ORIGIN:}") String uiOrigin) throws Exception {
+        var cors = new CorsConfiguration();
+        if (!uiOrigin.isBlank()) {
+            cors.setAllowedOrigins(List.of(uiOrigin.strip()));
+        }
+        cors.setAllowedMethods(List.of("GET", "POST"));
+        cors.setAllowedHeaders(List.of("Content-Type"));
+        var source = new UrlBasedCorsConfigurationSource();
+        source.registerCorsConfiguration(CREDENTIALS_PATH, cors);
+        http.securityMatcher(CREDENTIALS_PATH)
+                .cors(customizer -> customizer.configurationSource(source))
+                .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                // Every JSON write authenticates with the current password and ignores session cookies.
+                .csrf(csrf -> csrf.disable())
+                .authorizeHttpRequests(requests -> requests.requestMatchers(HttpMethod.GET, CREDENTIALS_PATH).permitAll()
+                        .requestMatchers(HttpMethod.POST, CREDENTIALS_PATH).permitAll().anyRequest().denyAll());
+        return http.build();
+    }
+
+    @Bean
+    @Order(3)
     SecurityFilterChain login(HttpSecurity http) throws Exception {
         http.authorizeHttpRequests(requests -> requests.requestMatchers("/login", "/error").permitAll()
                 .anyRequest().denyAll()).formLogin(Customizer.withDefaults());
@@ -94,28 +121,45 @@ public class Nextcp2OAuth {
     }
 
     @Bean
-    UserDetailsService oauthUser(@Value("${NEXTCP2_LOGIN_PASSWORD}") String password) {
-        var encode = PasswordEncoderFactories.createDelegatingPasswordEncoder();
-        return new InMemoryUserDetailsManager(
-                User.withUsername("nextcp2").password(encode.encode(password)).roles("NEXTCP2").build());
-    }
-
-    @Bean
     RegisteredClientRepository oauthClients(@Value("${nextcp2.callback}") String callback,
-            @Value("${NEXTCP2_OAUTH_CLIENT_SECRET}") String secret) {
-        var encode = PasswordEncoderFactories.createDelegatingPasswordEncoder();
+            OAuthCredentials credentials) {
         var client = RegisteredClient.withId("nextcp2-chatgpt").clientId("nextcp2-chatgpt")
-                .clientSecret(encode.encode(secret)).clientName("ChatGPT – nextcp2")
+                .clientSecret(credentials.clientSecretHash()).clientName("ChatGPT – nextcp2")
                 .clientAuthenticationMethod(ClientAuthenticationMethod.CLIENT_SECRET_BASIC)
                 .clientAuthenticationMethod(ClientAuthenticationMethod.CLIENT_SECRET_POST)
                 .authorizationGrantType(AuthorizationGrantType.AUTHORIZATION_CODE)
                 .authorizationGrantType(AuthorizationGrantType.REFRESH_TOKEN)
-                .redirectUri(callback).scope("nextcp2.read")
+                .redirectUri(callback).scope(MCP_SCOPE).scope(OFFLINE_SCOPE)
                 .clientSettings(ClientSettings.builder().requireProofKey(true).build())
                 .tokenSettings(TokenSettings.builder().accessTokenTimeToLive(Duration.ofMinutes(15))
                         .refreshTokenTimeToLive(Duration.ofDays(30)).reuseRefreshTokens(false).build())
                 .build();
-        return new InMemoryRegisteredClientRepository(client);
+        var repository = new InMemoryRegisteredClientRepository(client);
+        return new RegisteredClientRepository() {
+            @Override
+            public void save(RegisteredClient registeredClient) {
+                repository.save(registeredClient);
+            }
+
+            @Override
+            public RegisteredClient findById(String id) {
+                return withCurrentSecret(repository.findById(id));
+            }
+
+            @Override
+            public RegisteredClient findByClientId(String clientId) {
+                return withCurrentSecret(repository.findByClientId(clientId));
+            }
+
+            private RegisteredClient withCurrentSecret(RegisteredClient stored) {
+                if (stored == null) {
+                    return null;
+                }
+                String secretHash = credentials.clientSecretHash();
+                return secretHash.equals(stored.getClientSecret()) ? stored
+                        : RegisteredClient.from(stored).clientSecret(secretHash).build();
+            }
+        };
     }
 
     @Bean

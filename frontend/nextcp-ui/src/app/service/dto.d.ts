@@ -1,53 +1,12 @@
 /* tslint:disable */
 /* eslint-disable */
-// Generated using typescript-generator version 4.1.1 on 2026-11-12 12:13:10.
+// Generated using typescript-generator version 4.1.1 on 2026-12-04 09:28:34.
 
 export interface AddRadioStationRequest {
     serverUdn: string;
     playlistObjectId: string;
     stationUuid: string;
     title: string;
-}
-
-export interface AiConfig {
-    aiEnabled: boolean;
-    aiSendTools: boolean;
-    aiConversationMemory: boolean;
-    aiProvider: string;
-    aiApiKey: string;
-    aiModel: string;
-    aiBaseUrl?: string;
-    aiToolIds?: string;
-    aiProviderProfiles: AiProviderProfile[];
-    selectedRendererUdn?: string;
-    selectedServerUdn?: string;
-}
-
-export interface AiModelsDto {
-    provider?: string;
-    models: string[];
-}
-
-export interface AiProviderProfile {
-    aiProvider: string;
-    aiApiKey?: string;
-    aiBaseUrl?: string;
-    aiModel?: string;
-    aiToolIds?: string;
-    aiSendTools?: boolean;
-}
-
-export interface AiProvidersDto {
-    providers: string[];
-}
-
-export interface AiToolDto {
-    id: string;
-    name?: string;
-}
-
-export interface AiToolsDto {
-    tools: AiToolDto[];
 }
 
 export interface ApplicationConfig {
@@ -66,7 +25,6 @@ export interface ApplicationConfig {
     nextPageAfter: number;
     pathToRestartScript: string;
     upnpBindInterface: string;
-    chatHistorySize: number;
     behindReverseProxy: boolean;
     sseHeartbeatSeconds: number;
     localPlayerPreTranscodeEnabled: boolean;
@@ -118,21 +76,8 @@ export interface BrowseRequestDto {
     searchInOID: string;
 }
 
-export interface ChatHistoryDto {
-    messages: ChatMessageDto[];
-    max: number;
-}
-
-export interface ChatMessageDto {
-    id: number;
-    role: string;
-    content: string;
-    status: string;
-    timestamp: number;
-}
-
 export interface Config {
-    aiConfig: AiConfig;
+    mcpConfig: McpConfig;
     applicationConfig: ApplicationConfig;
     radioStation: RadioStation[];
     musicbrainzSupport: MusicbrainzSupport;
@@ -316,6 +261,18 @@ export interface ItemDto {
     audioAddictChannelId?: number;
     audioAddictNetwork?: string;
     audioAddictPlaylistId?: number;
+}
+
+export interface McpConfig {
+    selectedRendererUdn?: string;
+    selectedServerUdn?: string;
+}
+
+export interface McpServerInfoDto {
+    enabled: boolean;
+    endpoint: string;
+    resourceUrl: string;
+    issuer: string;
 }
 
 export interface MediaPlayerConfig {
@@ -525,11 +482,6 @@ export interface SearchResultDto {
 export interface SeekSecondsDto {
     rendererUDN: string;
     seconds: number;
-}
-
-export interface SelectedDevicesDto {
-    mediaRenderer: MediaRendererDto;
-    mediaServer: MediaServerDto;
 }
 
 export interface ServerConfigDto {

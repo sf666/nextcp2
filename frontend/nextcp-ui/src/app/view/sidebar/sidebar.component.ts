@@ -1,5 +1,4 @@
 import { MediaPlayerService } from 'src/app/service/media-player/media-player.service';
-import { ConfigurationService } from './../../service/configuration.service';
 import { LayoutService } from './../../service/layout.service';
 import { NavigationEnd, Router, RouterLink } from '@angular/router';
 import { MyPlaylistService } from './../my-playlists/my-playlist.service';
@@ -38,7 +37,6 @@ export class SidebarComponent {
   musicLibraryService = inject(MusicLibraryService);
   layoutService = inject(LayoutService);
   private defaultPlaylistService = inject(DefaultPlaylistService);
-  configurationService = inject(ConfigurationService);
   mediaPlayerService = inject(MediaPlayerService);
   rendererService = inject(RendererService);
 
@@ -58,7 +56,6 @@ export class SidebarComponent {
     this.routerMap.set('/settings', '-6');
     this.routerMap.set('/mediaPlayerConfig', '-7');
     this.routerMap.set('/ums-audioaddict', '-8');
-    this.routerMap.set('/chat-ai', '-9');
     this.routerMap.set('/myPlaylists', '0'); // All positives ID's are playlists
 
     this.routerMap.set('/myTracks', '-999'); // not used yet

@@ -12,8 +12,8 @@ import org.springframework.context.MessageSource;
 import org.springframework.stereotype.Service;
 import jakarta.annotation.PostConstruct;
 import nextcp.config.FileConfigPersistence;
-import nextcp.dto.AiConfig;
 import nextcp.dto.Config;
+import nextcp.dto.McpConfig;
 import nextcp.dto.MediaRendererDto;
 import nextcp.dto.MediaServerDto;
 import nextcp.dto.ItemDto;
@@ -29,8 +29,8 @@ import nextcp.upnp.device.mediaserver.MediaServerDevice;
  * These services are intended to be called by the LLM when it needs to manage
  * or interact with UPnP devices in the system.
  *
- * <p>The selection is persisted to {@link AiConfig#selectedRendererUdn} /
- * {@link AiConfig#selectedServerUdn} so it survives a backend restart. On
+ * <p>The selection is persisted to {@link McpConfig#selectedRendererUdn} /
+ * {@link McpConfig#selectedServerUdn} so it survives a backend restart. On
  * startup the persisted UDNs are resolved against the {@link DeviceRegistry};
  * if the device is not yet discovered the selection stays unresolved and is
  * re-resolved lazily on the next access.
@@ -69,26 +69,26 @@ public class McpDevices {
 	 */
 	@PostConstruct
 	private void restoreSelectionFromConfig() {
-		AiConfig ai = getAiConfig();
-		if (ai == null) {
+		McpConfig mcp = getMcpConfig();
+		if (mcp == null) {
 			return;
 		}
-		if (ai.selectedRendererUdn != null && !ai.selectedRendererUdn.isBlank()) {
-			MediaRendererDevice device = resolveRendererByUdn(ai.selectedRendererUdn);
+		if (mcp.selectedRendererUdn != null && !mcp.selectedRendererUdn.isBlank()) {
+			MediaRendererDevice device = resolveRendererByUdn(mcp.selectedRendererUdn);
 			if (device != null) {
 				setSelectedMediaRenderer(device);
 				log.info("Restored selected Media Renderer from config: udn={}, friendlyName={}", device.getUdnAsString(), device.getFriendlyName());
 			} else {
-				log.info("Persisted Media Renderer UDN {} not yet available in registry; will resolve lazily", ai.selectedRendererUdn);
+				log.info("Persisted Media Renderer UDN {} not yet available in registry; will resolve lazily", mcp.selectedRendererUdn);
 			}
 		}
-		if (ai.selectedServerUdn != null && !ai.selectedServerUdn.isBlank()) {
-			MediaServerDevice device = resolveServerByUdn(ai.selectedServerUdn);
+		if (mcp.selectedServerUdn != null && !mcp.selectedServerUdn.isBlank()) {
+			MediaServerDevice device = resolveServerByUdn(mcp.selectedServerUdn);
 			if (device != null) {
 				selectedMediaServer = device;
 				log.info("Restored selected Media Server from config: udn={}, friendlyName={}", device.getUdnAsString(), device.getFriendlyName());
 			} else {
-				log.info("Persisted Media Server UDN {} not yet available in registry; will resolve lazily", ai.selectedServerUdn);
+				log.info("Persisted Media Server UDN {} not yet available in registry; will resolve lazily", mcp.selectedServerUdn);
 			}
 		}
 	}
@@ -158,7 +158,7 @@ public class McpDevices {
 		}
 	}
 
-	@Tool(name = "select_renderer", description = "Selects a Media Renderer for interaction with the LLM.")
+	@Tool(name = "select_renderer", description = "Selects a Media Renderer for subsequent MCP tool calls.")
 	public String selectMediaRenderer(
 		@ToolParam(description = "The exact UDN of the Media Renderer to control", required = true) String udn) {
 		log.info("UPnP command received: select_renderer. Select Media Renderer - {}", udn);
@@ -218,7 +218,7 @@ public class McpDevices {
 		}
 	}
 
-	@Tool(name = "select_server", description = "Selects a Media Server for interaction with the LLM.")
+	@Tool(name = "select_server", description = "Selects a Media Server for subsequent MCP tool calls.")
 	public String selectMediaServer(
 		@ToolParam(description = "The exact UDN of the Media Server to control", required = true) String udn) {
 		log.info("UPnP command received: Select Media Server - {}", udn);
@@ -276,70 +276,68 @@ public class McpDevices {
 	}
 
 	/**
-	 * Returns the currently selected Media Renderer as DTO. Used by REST endpoints
-	 * to expose the LLM-driven selection to the frontend. Will lazily resolve a
-	 * persisted UDN whose device was not yet discovered at startup time.
+	 * Returns the currently selected Media Renderer as DTO. Resolves the persisted UDN lazily
+	 * if the device was not yet discovered at startup time.
 	 *
 	 * @return the selected {@link MediaRendererDto} or {@code null} if none is selected
 	 */
-	public MediaRendererDto getSelectedMediaRendererDto() {
+	private MediaRendererDto getSelectedMediaRendererDto() {
 		if (selectedMediaRenderer == null) {
-			AiConfig ai = getAiConfig();
-			if (ai != null && ai.selectedRendererUdn != null && !ai.selectedRendererUdn.isBlank()) {
-				selectedMediaRenderer = resolveRendererByUdn(ai.selectedRendererUdn);
+			McpConfig mcp = getMcpConfig();
+			if (mcp != null && mcp.selectedRendererUdn != null && !mcp.selectedRendererUdn.isBlank()) {
+				selectedMediaRenderer = resolveRendererByUdn(mcp.selectedRendererUdn);
 			}
 		}
 		return selectedMediaRenderer == null ? null : selectedMediaRenderer.getAsDto();
 	}
 
 	/**
-	 * Returns the currently selected Media Server as DTO. Used by REST endpoints
-	 * to expose the LLM-driven selection to the frontend. Will lazily resolve a
-	 * persisted UDN whose device was not yet discovered at startup time.
+	 * Returns the currently selected Media Server as DTO. Resolves the persisted UDN lazily
+	 * if the device was not yet discovered at startup time.
 	 *
 	 * @return the selected {@link MediaServerDto} or {@code null} if none is selected
 	 */
-	public MediaServerDto getSelectedMediaServerDto() {
+	private MediaServerDto getSelectedMediaServerDto() {
 		if (selectedMediaServer == null) {
-			AiConfig ai = getAiConfig();
-			if (ai != null && ai.selectedServerUdn != null && !ai.selectedServerUdn.isBlank()) {
-				selectedMediaServer = resolveServerByUdn(ai.selectedServerUdn);
+			McpConfig mcp = getMcpConfig();
+			if (mcp != null && mcp.selectedServerUdn != null && !mcp.selectedServerUdn.isBlank()) {
+				selectedMediaServer = resolveServerByUdn(mcp.selectedServerUdn);
 			}
 		}
 		return selectedMediaServer == null ? null : selectedMediaServer.getAsDto();
 	}
 
-	private AiConfig getAiConfig() {
+	private McpConfig getMcpConfig() {
 		if (config == null) {
 			return null;
 		}
-		if (config.aiConfig == null) {
-			config.aiConfig = new AiConfig();
+		if (config.mcpConfig == null) {
+			config.mcpConfig = new McpConfig();
 		}
-		return config.aiConfig;
+		return config.mcpConfig;
 	}
 
 	private void persistRendererUdn(String udn) {
-		AiConfig ai = getAiConfig();
-		if (ai == null) {
+		McpConfig mcp = getMcpConfig();
+		if (mcp == null) {
 			return;
 		}
-		if (Objects.equals(ai.selectedRendererUdn, udn)) {
+		if (Objects.equals(mcp.selectedRendererUdn, udn)) {
 			return;
 		}
-		ai.selectedRendererUdn = udn;
+		mcp.selectedRendererUdn = udn;
 		writeConfigSafely();
 	}
 
 	private void persistServerUdn(String udn) {
-		AiConfig ai = getAiConfig();
-		if (ai == null) {
+		McpConfig mcp = getMcpConfig();
+		if (mcp == null) {
 			return;
 		}
-		if (Objects.equals(ai.selectedServerUdn, udn)) {
+		if (Objects.equals(mcp.selectedServerUdn, udn)) {
 			return;
 		}
-		ai.selectedServerUdn = udn;
+		mcp.selectedServerUdn = udn;
 		writeConfigSafely();
 	}
 
@@ -349,7 +347,7 @@ public class McpDevices {
 				configPersistence.writeConfig();
 			}
 		} catch (Exception e) {
-			log.warn("Could not persist AI selection to config file: {}", e.getMessage());
+			log.warn("Could not persist MCP selection to config file: {}", e.getMessage());
 		}
 	}
 

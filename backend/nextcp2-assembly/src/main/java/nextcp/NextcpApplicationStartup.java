@@ -28,9 +28,7 @@ import nextcp.config.FileConfigPersistence;
 import nextcp.dto.Config;
 import nextcp.util.IApplicationRestartable;
 
-@SpringBootApplication(scanBasePackages = "nextcp, nextcp2, devicedriver, codegen", excludeName = {
-        "org.springframework.ai.model.google.genai.autoconfigure.chat.GoogleGenAiChatAutoConfiguration",
-        "org.springframework.ai.model.openai.autoconfigure.OpenAiChatAutoConfiguration" })
+@SpringBootApplication(scanBasePackages = "nextcp, nextcp2, devicedriver, codegen")
 @EnableScheduling
 public class NextcpApplicationStartup implements IApplicationRestartable
 {

@@ -433,121 +433,81 @@
     </form>
   </section>
 
-  <!-- ============ AI Configuration ============ -->
-  <section class="settings-section">
+  <section class="settings-section" id="ai-configuration">
     <div class="section-head">
-      <span class="section-icon"><mat-icon class="material-symbols-outlined">smart_toy</mat-icon></span>
+      <span class="section-icon"><mat-icon class="material-symbols-outlined">hub</mat-icon></span>
       <span class="section-title">AI Configuration</span>
     </div>
 
-    <form class="config-panel">
-      <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2">
-        <div class="subsection-title sm:col-span-2" style="margin-top:0">Connection</div>
-        <div class="relative z-0 w-full mb-5 group">
-          <select [ngModel]="configService.aiConfig.aiProvider" (ngModelChange)="onAiProviderChange($event)"
-            name="FORM_ai_provider" id="FORM_ai_provider"
-            class="block py-2.5 px-0 w-full text-sm bg-transparent border-0 border-b-2 appearance-none text-white border-gray-600 focus:border-blue-500 focus:outline-none focus:ring-0 peer">
-            @for (provider of aiProviderOptions(); track provider) {
-              <option [ngValue]="provider">{{ provider }}</option>
-            }
-          </select>
-          <label for="FORM_ai_provider"
-            class="peer-focus:font-medium absolute text-sm text-gray-400 duration-300 transform -translate-y-6 scale-75 top-3 -z-10 origin-[0] peer-focus:start-0 rtl:peer-focus:translate-x-1/4 rtl:peer-focus:left-auto peer-focus:text-blue-500 peer-placeholder-shown:scale-100 peer-placeholder-shown:translate-y-0 peer-focus:scale-75 peer-focus:-translate-y-6">AI
-            provider</label>
-        </div>
-        <div class="relative z-0 w-full mb-5 group">
-          <input [(ngModel)]="configService.aiConfig.aiBaseUrl" (change)="reloadAiTools()" [disabled]="isGoogleProvider()"
-            type="text" name="FORM_ai_baseurl" id="FORM_ai_baseurl"
-            class="block py-2.5 px-0 w-full text-sm text-gray-900 bg-transparent border-0 border-b-2 appearance-none text-white border-gray-600 focus:border-blue-500 focus:outline-none focus:ring-0 peer"
-            placeholder=" " />
-          <label for="FORM_ai_baseurl"
-            class="peer-focus:font-medium absolute text-sm text-gray-400 duration-300 transform -translate-y-6 scale-75 top-3 -z-10 origin-[0] peer-focus:start-0 rtl:peer-focus:translate-x-1/4 rtl:peer-focus:left-auto peer-focus:text-blue-500 peer-placeholder-shown:scale-100 peer-placeholder-shown:translate-y-0 peer-focus:scale-75 peer-focus:-translate-y-6">AI
-            base URL (e.g. http://host:3000/api)</label>
-        </div>
-        <div class="relative z-0 w-full mb-5 group">
-          <input [(ngModel)]="configService.aiConfig.aiApiKey" (change)="reloadAiTools()" type="text" name="FORM_ai_apikey" id="FORM_ai_apikey"
-            class="block py-2.5 px-0 w-full text-sm text-gray-900 bg-transparent border-0 border-b-2 appearance-none text-white border-gray-600 focus:border-blue-500 focus:outline-none focus:ring-0 peer"
-            placeholder=" " />
-          <label for="FORM_ai_apikey"
-            class="peer-focus:font-medium absolute text-sm text-gray-400 duration-300 transform -translate-y-6 scale-75 top-3 -z-10 origin-[0] peer-focus:start-0 rtl:peer-focus:translate-x-1/4 rtl:peer-focus:left-auto peer-focus:text-blue-500 peer-placeholder-shown:scale-100 peer-placeholder-shown:translate-y-0 peer-focus:scale-75 peer-focus:-translate-y-6">AI
-            API key</label>
-        </div>
-        <div class="relative w-full mb-5 group" [class.z-0]="!modelDropdownOpen()" [class.z-50]="modelDropdownOpen()">
-          <input [(ngModel)]="configService.aiConfig.aiModel" (focus)="openModelDropdown()" (input)="openModelDropdown()"
-            type="text" name="FORM_ai_model" id="FORM_ai_model" autocomplete="off"
-            class="relative z-20 block py-2.5 px-0 pr-8 w-full text-sm bg-transparent border-0 border-b-2 appearance-none text-white border-gray-600 focus:border-blue-500 focus:outline-none focus:ring-0 peer"
-            placeholder=" " />
-          <button type="button" tabindex="-1" (click)="toggleModelDropdown()"
-            class="absolute right-0 top-2 z-20 text-gray-400 hover:text-white">&#9662;</button>
-          <label for="FORM_ai_model"
-            class="peer-focus:font-medium absolute text-sm text-gray-400 duration-300 transform -translate-y-6 scale-75 top-3 -z-10 origin-[0] peer-focus:start-0 rtl:peer-focus:translate-x-1/4 rtl:peer-focus:left-auto peer-focus:text-blue-500 peer-placeholder-shown:scale-100 peer-placeholder-shown:translate-y-0 peer-focus:scale-75 peer-focus:-translate-y-6">AI
-            model (empty = auto-select)</label>
-          @if (modelDropdownOpen()) {
-            <div class="fixed inset-0 z-10" (click)="closeModelDropdown()"></div>
-            <ul class="absolute left-0 right-0 top-full z-20 mt-1 max-h-60 overflow-auto rounded-md border border-gray-600 bg-gray-800 shadow-lg">
-              @for (model of filteredModelOptions(); track model) {
-                <li (click)="selectModel(model)"
-                  class="cursor-pointer px-3 py-2 text-sm text-gray-100 hover:bg-gray-700"
-                  [class.bg-gray-700]="model === configService.aiConfig.aiModel">{{ model }}</li>
-              } @empty {
-                <li class="px-3 py-2 text-sm text-gray-500">no models</li>
-              }
-            </ul>
+    <div class="config-panel">
+      <p class="mb-4 text-sm text-gray-300">Connect ChatGPT or another MCP client through an OAuth-protected gateway.</p>
+      @if (mcpServer(); as server) {
+        <dl class="grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-[max-content_1fr]">
+          <dt class="text-sm text-gray-400">Local MCP server</dt>
+          <dd class="text-sm">{{ server.enabled ? 'Enabled' : 'Disabled' }}</dd>
+          @if (server.enabled) {
+            <dt class="text-sm text-gray-400">Local endpoint path</dt>
+            <dd><code class="break-all">{{ server.endpoint }}</code></dd>
           }
-        </div>
-        <div class="subsection-title sm:col-span-2">Behavior</div>
-        <div class="relative z-0 w-full mb-5 group flex items-center gap-3 py-2.5">
-          <input type="checkbox" name="FORM_ai_enabled" id="FORM_ai_enabled"
-            class="text-blue-600 bg-gray-100 border-gray-300 rounded-sm focus:ring-blue-600 ring-offset-gray-800 focus:ring-2 bg-gray-700 border-gray-600"
-            [ngModel]="configService.aiConfig.aiEnabled ?? false"
-            (ngModelChange)="configService.aiConfig.aiEnabled = $event">
-          <label for="FORM_ai_enabled" class="text-sm text-gray-400">AI enabled</label>
-        </div>
-        <div class="relative z-0 w-full mb-5 group flex items-center gap-3 py-2.5">
-          <input type="checkbox" name="FORM_ai_sendtools" id="FORM_ai_sendtools"
-            class="text-blue-600 bg-gray-100 border-gray-300 rounded-sm focus:ring-blue-600 ring-offset-gray-800 focus:ring-2 bg-gray-700 border-gray-600"
-            [ngModel]="configService.aiConfig.aiSendTools ?? true"
-            (ngModelChange)="configService.aiConfig.aiSendTools = $event">
-          <label for="FORM_ai_sendtools" class="text-sm text-gray-400">Send nextCP tools</label>
-        </div>
-        <div class="relative z-0 w-full mb-5 group flex items-center gap-3 py-2.5">
-          <input type="checkbox" name="FORM_ai_memory" id="FORM_ai_memory"
-            class="text-blue-600 bg-gray-100 border-gray-300 rounded-sm focus:ring-blue-600 ring-offset-gray-800 focus:ring-2 bg-gray-700 border-gray-600"
-            [ngModel]="configService.aiConfig.aiConversationMemory ?? false"
-            (ngModelChange)="configService.aiConfig.aiConversationMemory = $event">
-          <label for="FORM_ai_memory" class="text-sm text-gray-400">Conversation memory</label>
-        </div>
-        <div class="relative z-0 w-full mb-5 group sm:col-span-2">
-          <input [(ngModel)]="configService.aiConfig.aiToolIds" type="text" name="FORM_ai_toolids" id="FORM_ai_toolids"
-            class="block py-2.5 px-0 w-full text-sm text-gray-900 bg-transparent border-0 border-b-2 appearance-none text-white border-gray-600 focus:border-blue-500 focus:outline-none focus:ring-0 peer"
-            placeholder=" " />
-          <label for="FORM_ai_toolids"
-            class="peer-focus:font-medium absolute text-sm text-gray-400 duration-300 transform -translate-y-6 scale-75 top-3 -z-10 origin-[0] peer-focus:start-0 rtl:peer-focus:translate-x-1/4 rtl:peer-focus:left-auto peer-focus:text-blue-500 peer-placeholder-shown:scale-100 peer-placeholder-shown:translate-y-0 peer-focus:scale-75 peer-focus:-translate-y-6">Server-side
-            tool IDs (* = all)</label>
-        </div>
-        <div class="relative z-0 w-full mb-5 group sm:col-span-2">
-          <span class="text-sm text-gray-400">Server-side tools</span>
-          @if (configService.aiTools().length > 0) {
-            <div class="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-y-1 gap-x-6">
-              @for (tool of configService.aiTools(); track tool.id) {
-                <div class="flex items-center gap-3 py-1">
-                  <input type="checkbox" [name]="'FORM_ai_tool_' + tool.id" [id]="'FORM_ai_tool_' + tool.id"
-                    class="text-blue-600 bg-gray-100 border-gray-300 rounded-sm focus:ring-blue-600 ring-offset-gray-800 focus:ring-2 bg-gray-700 border-gray-600"
-                    [ngModel]="isAiToolSelected(tool.id)"
-                    (ngModelChange)="toggleAiTool(tool.id, $event)">
-                  <label [for]="'FORM_ai_tool_' + tool.id" class="text-sm text-gray-400"
-                    [title]="tool.id">{{ tool.name || tool.id }}</label>
-                </div>
-              }
-            </div>
-          } @else {
-            <div class="mt-2 text-sm text-gray-500">No server-side tools found for this provider / base URL.</div>
+          <dt class="text-sm text-gray-400">Public MCP URL</dt>
+          <dd class="break-all text-sm">{{ server.resourceUrl || 'Use the public MCP URL from your gateway.' }}</dd>
+          @if (server.issuer) {
+            <dt class="text-sm text-gray-400">OAuth issuer</dt>
+            <dd><code class="break-all">{{ server.issuer }}</code></dd>
           }
-        </div>
-      </div>
-      <button type="button" class="glass-btn primary" (click)="saveAiConfig()">save</button>
-      <button type="button" class="glass-btn danger ml-3" (click)="resetAiConfig()">reset</button>
-    </form>
+        </dl>
+      } @else if (mcpServer() === null) {
+        <p role="status" class="text-sm text-amber-400">MCP server settings could not be loaded.</p>
+      } @else {
+        <p role="status" class="text-sm text-gray-400">Loading MCP server settings…</p>
+      }
+
+      <div class="subsection-title">OAuth credentials</div>
+      @if (oauthAccount.hasValue()) {
+        <p class="mb-3 text-sm text-gray-300">Current username <strong>{{ oauthAccount.value().username }}</strong></p>
+        <form (ngSubmit)="saveOAuthCredentials()">
+          <fieldset class="grid grid-cols-1 gap-4 sm:grid-cols-2" [disabled]="savingOAuthCredentials()">
+            <legend class="mb-3 text-sm text-gray-400">Leave any new field blank to keep its current value.</legend>
+            <label class="oauth-field" for="oauth-current-password">
+              Current password
+              <input id="oauth-current-password" type="password" autocomplete="current-password"
+                [formField]="oauthCredentialForm.currentPassword">
+            </label>
+            <label class="oauth-field" for="oauth-username">
+              New username
+              <input id="oauth-username" type="text" autocomplete="off"
+                [formField]="oauthCredentialForm.username">
+            </label>
+            <label class="oauth-field" for="oauth-password">
+              New password
+              <input id="oauth-password" type="password" autocomplete="new-password"
+                [formField]="oauthCredentialForm.password">
+            </label>
+            <label class="oauth-field" for="oauth-client-secret">
+              New OAuth client secret
+              <input id="oauth-client-secret" type="password" autocomplete="off"
+                [formField]="oauthCredentialForm.clientSecret">
+            </label>
+          </fieldset>
+          <button type="submit" class="glass-btn primary mt-4" [disabled]="savingOAuthCredentials()">
+            {{ savingOAuthCredentials() ? 'Saving…' : 'Save OAuth credentials' }}
+          </button>
+          @if (oauthFeedback(); as feedback) {
+            <p class="mt-3 text-sm" role="status" [class.text-amber-400]="feedback.error">{{ feedback.text }}</p>
+          }
+        </form>
+      } @else if (oauthAccount.isLoading()) {
+        <p role="status" class="text-sm text-gray-400">Loading OAuth account…</p>
+      } @else if (oauthAccount.error()) {
+        <p role="status" class="text-sm text-amber-400">Could not load the OAuth account. Check the issuer and allowed UI origin.</p>
+        <button type="button" class="glass-btn mt-3" (click)="oauthAccount.reload()">Retry</button>
+      } @else {
+        <p class="text-sm text-gray-400">A configured HTTPS OAuth issuer is required to manage credentials here.</p>
+      }
+
+      <a class="glass-btn mt-4 inline-flex" href="https://sf666.github.io/nextcp2/integration/mcp/"
+        target="_blank" rel="noopener noreferrer">OAuth setup and ChatGPT connection</a>
+    </div>
   </section>
 
   <!-- ============ Audio Addict ============ -->

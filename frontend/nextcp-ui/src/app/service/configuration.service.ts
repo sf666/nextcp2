@@ -15,12 +15,7 @@ import {
   MusicbrainzSupport,
   MediaPlayerConfigDto,
   AudioAddictConfig,
-  AiConfig,
-  AiProvidersDto,
-  AiModelsDto,
-  AiProviderProfile,
-  AiToolDto,
-  AiToolsDto,
+  McpServerInfoDto,
 } from './dto.d';
 import { GenericResultService } from './generic-result.service';
 import { HttpHeaders, HttpClient } from '@angular/common/http';
@@ -76,7 +71,6 @@ export class ConfigurationService {
 
   applicationConfig: ApplicationConfig = {
     // This is a DTO copy and can be used to update server configuration
-    chatHistorySize: 50,
     databaseFilename: '',
     embeddedServerPort: 0,
     embeddedServerSslPort: 0,
@@ -103,33 +97,9 @@ export class ConfigurationService {
     showImageItems: false,
   };
 
-  aiConfig: AiConfig = {
-    // This is a DTO copy and can be used to update the AI configuration
-    aiEnabled: true,
-    aiSendTools: true,
-    aiConversationMemory: false,
-    aiProvider: '',
-    aiApiKey: '',
-    aiModel: '',
-    aiBaseUrl: '',
-    aiToolIds: '',
-    aiProviderProfiles: [],
-    selectedRendererUdn: '',
-    selectedServerUdn: '',
-  };
-
-  // Reactive flag so OnPush components (e.g. sidebar) update immediately when AI is toggled.
   // Signal mirror of applicationConfig.showImageItems so the browse view reacts to toggling it
   // without re-browsing. Kept in sync on config load and via setShowImageItems().
   public showImageItems = signal<boolean>(false);
-
-  public aiEnabled = signal<boolean>(true);
-
-  // AI providers/models offered by the backend, used to populate the settings dropdowns.
-  public aiProviders = signal<string[]>([]);
-  public aiModels = signal<string[]>([]);
-  // Server-side tools offered by the configured OpenAI-compatible endpoint (e.g. OpenWebUI).
-  public aiTools = signal<AiToolDto[]>([]);
 
   musicBrainzConfig: MusicbrainzSupport = {
     // MusicBrainz username/password
@@ -157,7 +127,6 @@ export class ConfigurationService {
     this.getMediaPlayerConfig();
     this.getCurrentMediaPlayerConfig();
     this.getAvailableBindInterfaces();
-    this.getAiProviders();
     sseService.configChanged$.subscribe((serverConfig) =>
       this.applyServerConfigurationFile(serverConfig),
     );
@@ -304,122 +273,8 @@ export class ConfigurationService {
       });
   }
 
-  public saveAiConfig(): void {
-    // Snapshot the current form values into the active provider's profile so the
-    // persisted profiles always reflect the latest edits.
-    this.storeAiProviderProfile();
-    const uri = '/saveAiConfig';
-    this.httpService
-      .postWithSuccessMessage(
-        this.baseUri,
-        uri,
-        this.aiConfig,
-        'Save AI config',
-        'success',
-      )
-      .subscribe(() => {
-        this.aiEnabled.set(this.aiConfig.aiEnabled ?? true);
-        // Refresh the available models/tools now that the (base URL / provider) is saved.
-        this.listAiModels();
-        this.listAiTools();
-      });
-  }
-
-  // Loads the AI providers supported by the backend (for the provider dropdown).
-  public getAiProviders(): void {
-    const uri = '/getAiProviders';
-    this.httpService
-      .get<AiProvidersDto>(this.baseUri, uri)
-      .subscribe((data) => {
-        this.aiProviders.set(data?.providers ?? []);
-      });
-  }
-
-  // Discards unsaved AI form edits by restoring the values from the last
-  // received (persisted) server configuration and reloading the dependent lists.
-  public resetAiConfig(): void {
-    this.aiConfig = this.deepCopyAiConfig(this.serverConfig?.aiConfig);
-    this.aiEnabled.set(this.aiConfig.aiEnabled ?? true);
-    this.listAiModels();
-    this.listAiTools();
-  }
-
-  // Switches the active AI provider: stores the current form values into the old
-  // provider's profile, restores the new provider's profile (or sensible defaults)
-  // and reloads the model/tool lists.
-  public switchAiProvider(newProvider: string): void {
-    this.storeAiProviderProfile();
-    this.aiConfig.aiProvider = newProvider;
-    this.applyAiProviderProfile(newProvider);
-    this.listAiModels();
-    this.listAiTools();
-  }
-
-  // Saves the current provider-specific form values into the profile list.
-  private storeAiProviderProfile(): void {
-    const provider = this.aiConfig.aiProvider;
-    if (!provider) {
-      return;
-    }
-    const profile: AiProviderProfile = {
-      aiProvider: provider,
-      aiApiKey: this.aiConfig.aiApiKey,
-      aiBaseUrl: this.aiConfig.aiBaseUrl,
-      aiModel: this.aiConfig.aiModel,
-      aiToolIds: this.aiConfig.aiToolIds,
-      aiSendTools: this.aiConfig.aiSendTools,
-    };
-    const profiles = this.aiConfig.aiProviderProfiles ?? [];
-    const index = profiles.findIndex((p) => p.aiProvider === provider);
-    if (index >= 0) {
-      profiles[index] = profile;
-    } else {
-      profiles.push(profile);
-    }
-    this.aiConfig.aiProviderProfiles = profiles;
-  }
-
-  // Restores the provider-specific form values from the profile list (or defaults).
-  private applyAiProviderProfile(provider: string): void {
-    const profile = (this.aiConfig.aiProviderProfiles ?? []).find(
-      (p) => p.aiProvider === provider,
-    );
-    this.aiConfig.aiApiKey = profile?.aiApiKey ?? '';
-    this.aiConfig.aiBaseUrl = profile?.aiBaseUrl ?? '';
-    this.aiConfig.aiModel = profile?.aiModel ?? '';
-    this.aiConfig.aiToolIds = profile?.aiToolIds ?? '';
-    this.aiConfig.aiSendTools = profile?.aiSendTools ?? true;
-    if (provider.toLowerCase() === 'google') {
-      // Google is reached via SDK/API key only - a base URL does not apply.
-      this.aiConfig.aiBaseUrl = '';
-    }
-  }
-
-  // Deep copy so form edits (incl. the profile list) never mutate serverConfig.
-  private deepCopyAiConfig(aiConfig: AiConfig | undefined): AiConfig {
-    return aiConfig ? JSON.parse(JSON.stringify(aiConfig)) : ({} as AiConfig);
-  }
-
-  // Loads the models available for the provider of the CURRENT (possibly unsaved)
-  // AI form values, so the model dropdown follows provider/base URL edits.
-  public listAiModels(): void {
-    const uri = '/listAiModels';
-    this.httpService
-      .post<AiModelsDto>(this.baseUri, uri, this.aiConfig)
-      .subscribe((data) => {
-        this.aiModels.set(data?.models ?? []);
-      });
-  }
-
-  // Loads the server-side tools offered by the endpoint of the CURRENT (possibly
-  // unsaved) AI form values, so the checkbox list follows provider/base URL edits.
-  public listAiTools(): void {
-    const uri = '/listAiTools';
-    this.httpService
-      .post<AiToolsDto>(this.baseUri, uri, this.aiConfig)
-      .subscribe((data) => {
-        this.aiTools.set(data?.tools ?? []);
-      });
+  public getMcpServerInfo() {
+    return this.http.get<McpServerInfoDto>(this.baseUri + '/mcpServer');
   }
 
   public saveMediaRendererConfig(
@@ -548,11 +403,6 @@ export class ConfigurationService {
     this.serverConfig = serverConfig;
     this.applicationConfig = Object.assign({}, serverConfig.applicationConfig);
     this.showImageItems.set(serverConfig.applicationConfig?.showImageItems ?? false);
-    this.aiConfig = this.deepCopyAiConfig(serverConfig.aiConfig);
-    this.aiEnabled.set(serverConfig.aiConfig?.aiEnabled ?? true);
-    // Populate the model dropdown and tool list for the now-known provider/base URL.
-    this.listAiModels();
-    this.listAiTools();
     this.musicBrainzConfig = Object.assign({}, serverConfig.musicbrainzSupport);
     this.audioAddictConfig.set(serverConfig.audioAddictConfig);
   }

@@ -18,6 +18,10 @@ export default defineConfig({
 	},	
 	site: 'https://sf666.github.io',
 	base: '/nextcp2/',
+	redirects: {
+		'/ai/ai_configuration/': '/nextcp2/integration/mcp/',
+		'/ai/chat_assistant/': '/nextcp2/integration/mcp/',
+	},
 	vite: {
 		plugins: [tailwindcss()],
 	},
@@ -69,11 +73,8 @@ export default defineConfig({
 				'user_interface/my_albums',
 				'user_interface/app_settings',
 			]},
-			{ label: 'AI Assistant', items: [
-				'ai/chat_assistant',
-				'ai/ai_configuration',
-			]},
 			{ label: 'Integration', items: [
+				'integration/mcp',
 				'integration/rest_api',
 				'integration/openhab',
 			]},

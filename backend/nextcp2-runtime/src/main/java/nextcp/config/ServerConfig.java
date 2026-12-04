@@ -20,11 +20,8 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.ObjectWriter;
 
-import nextcp.ai.AiModelCatalog;
-import nextcp.ai.AiProviderChangeNotifier;
 import nextcp.db.service.BasicDbService;
 import nextcp.db.service.KeyValuePair;
-import nextcp.dto.AiConfig;
 import nextcp.dto.ApplicationConfig;
 import nextcp.dto.Config;
 import nextcp.dto.ServerConfigDto;
@@ -52,18 +49,13 @@ public class ServerConfig {
 
 	private SsePublisher ssePublisher = null;
 	private BasicDbService dbService = null;
-	private AiProviderChangeNotifier aiProviderChangeNotifier = null;
-	private AiModelCatalog aiModelCatalog = null;
 
 	@Autowired
-	public ServerConfig(BasicDbService dbService, SsePublisher ssePublisher, Config globalConfig, ConfigService configService,
-		AiProviderChangeNotifier aiProviderChangeNotifier, AiModelCatalog aiModelCatalog) {
+	public ServerConfig(BasicDbService dbService, SsePublisher ssePublisher, Config globalConfig, ConfigService configService) {
 		this.dbService = dbService;
 		this.ssePublisher = ssePublisher;
 		this.globalConfig = globalConfig;
 		this.configService = configService;
-		this.aiProviderChangeNotifier = aiProviderChangeNotifier;
-		this.aiModelCatalog = aiModelCatalog;
 
 		om.enable(DeserializationFeature.ACCEPT_EMPTY_ARRAY_AS_NULL_OBJECT);
 		serverConfig = readConfig();
@@ -148,51 +140,6 @@ public class ServerConfig {
 	public void updateFileServerConfig(ApplicationConfig applicationConfig) {
 		globalConfig.applicationConfig = applicationConfig;
 		configService.writeAndSendConfig();
-	}
-
-	/**
-	 * Updates the editable AI configuration entries. The selected renderer/server
-	 * UDNs are managed at runtime by the LLM and are therefore preserved here
-	 * instead of being overwritten by the (possibly stale) values from the client.
-	 *
-	 * @param aiConfig the AI configuration edited by the user
-	 */
-	public void updateAiConfig(AiConfig aiConfig) {
-		AiConfig current = globalConfig.aiConfig;
-		if (current == null) {
-			current = new AiConfig();
-			globalConfig.aiConfig = current;
-		}
-		// Remember the previous provider/model to detect a switch after applying.
-		String previousProvider = current.aiProvider;
-		String previousModel = current.aiModel;
-
-		current.aiEnabled = aiConfig.aiEnabled;
-		current.aiSendTools = aiConfig.aiSendTools;
-		current.aiConversationMemory = aiConfig.aiConversationMemory;
-		current.aiProvider = aiConfig.aiProvider;
-		current.aiApiKey = aiConfig.aiApiKey;
-		current.aiModel = aiConfig.aiModel;
-		current.aiBaseUrl = aiConfig.aiBaseUrl;
-		current.aiToolIds = aiConfig.aiToolIds;
-		current.aiProviderProfiles = aiConfig.aiProviderProfiles;
-
-		// When no model was chosen, auto-select an available one before persisting.
-		if (StringUtils.isBlank(current.aiModel)) {
-			String defaultModel = aiModelCatalog.pickDefaultModel(current);
-			if (StringUtils.isNotBlank(defaultModel)) {
-				log.info("No AI model selected; auto-selecting '{}' for provider '{}'.", defaultModel, current.aiProvider);
-				current.aiModel = defaultModel;
-			} else {
-				log.warn("No AI model selected and none could be determined for provider '{}'.", current.aiProvider);
-			}
-		}
-
-		configService.writeAndSendConfig();
-
-		// Inform the user in the chat when the active provider/model changed. The
-		// ChatClient itself is rebuilt lazily on the next request (see ChatClientProvider).
-		aiProviderChangeNotifier.notifyProviderChanged(previousProvider, previousModel, current);
 	}
 
 	public void deleteServerDevice(ServerDeviceConfiguration serverDevice) {

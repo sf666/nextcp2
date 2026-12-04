@@ -14,12 +14,7 @@ public class SpringAiConfig {
 
 	private static final Logger log = LoggerFactory.getLogger(SpringAiConfig.class.getName());
 
-	/**
-	 * Registers the UPnP device tools exposed to the LLM.
-	 * The {@link org.springframework.ai.chat.client.ChatClient} is
-	 * built on demand by {@link ChatClientProvider} so that AI provider changes
-	 * take effect without an application restart.
-	 */
+	/** Registers the UPnP device tools exposed through the MCP server. */
 	@Bean
 	public ToolCallbackProvider upnpControlPointTools(McpDevices mcpDevices) {
 		ToolCallbackProvider provider = MethodToolCallbackProvider.builder().toolObjects(mcpDevices).build();

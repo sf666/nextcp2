@@ -18,12 +18,14 @@ import org.springframework.stereotype.Service;
 import com.fasterxml.jackson.core.JsonParseException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonMappingException;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.ObjectWriter;
 import com.fasterxml.jackson.databind.json.JsonMapper;
 import nextcp.db.DatabaseConfig;
 import nextcp.dto.ApplicationConfig;
 import nextcp.dto.Config;
+import nextcp.dto.McpConfig;
 import nextcp.dto.MusicbrainzSupport;
 import nextcp.dto.SpotifyConfigDto;
 import nextcp.util.FileOpsNio;
@@ -139,7 +141,16 @@ public class FileConfigPersistence
         {
             try
             {
-                config = om.readValue(new File(configurationFilename), Config.class);
+                JsonNode document = om.readTree(new File(configurationFilename));
+                config = om.treeToValue(document, Config.class);
+                if (config.mcpConfig == null && document.path("aiConfig").isObject())
+                {
+                    // Preserve the MCP selections while dropping obsolete model credentials.
+                    JsonNode legacy = document.path("aiConfig");
+                    config.mcpConfig = new McpConfig();
+                    config.mcpConfig.selectedRendererUdn = legacy.path("selectedRendererUdn").textValue();
+                    config.mcpConfig.selectedServerUdn = legacy.path("selectedServerUdn").textValue();
+                }
             }
             catch (Exception e)
             {
@@ -481,7 +492,6 @@ public class FileConfigPersistence
         c.applicationConfig.localPlayerCacheDir = tmpDir;
         // Bind interface: explicit override, auto-detected host interface (Docker), or empty (all).
         c.applicationConfig.upnpBindInterface = resolveBindInterface();
-        c.applicationConfig.chatHistorySize = 50;
         // Hide image items while browsing by default (many folders contain cover images that
         // would otherwise clutter the listing). The UI filters them out when this is false.
         c.applicationConfig.showImageItems = false;

@@ -6,6 +6,7 @@ import org.jupnp.model.types.UDN;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
@@ -17,20 +18,16 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 import jakarta.annotation.PostConstruct;
-import nextcp.ai.AiModelCatalog;
 import nextcp.config.ConfigPersistence;
 import nextcp.config.RendererConfig;
 import nextcp.config.ServerConfig;
 import nextcp.devicedriver.DeviceCapabilityDto;
 import nextcp.devicedriver.DeviceDriverDiscoveryService;
-import nextcp.dto.AiConfig;
-import nextcp.dto.AiModelsDto;
-import nextcp.dto.AiToolsDto;
-import nextcp.dto.AiProvidersDto;
 import nextcp.dto.ApplicationConfig;
 import nextcp.dto.AudioAddictConfig;
 import nextcp.dto.Config;
 import nextcp.dto.DeviceDriverCapability;
+import nextcp.dto.McpServerInfoDto;
 import nextcp.dto.MediaPlayerConfigDto;
 import nextcp.dto.MusicbrainzSupport;
 import nextcp.dto.RendererConfigDto;
@@ -73,9 +70,6 @@ public class RestConfigurationService
     private RendererConfig rendererConfigService = null;
 
     @Autowired
-    private AiModelCatalog aiModelCatalog = null;
-
-    @Autowired
     private ServerConfig serverConfigService = null;
 
     @Autowired
@@ -106,6 +100,16 @@ public class RestConfigurationService
     public Config getConfiguration()
     {
         return config;
+    }
+
+    @GetMapping("/mcpServer")
+    public McpServerInfoDto getMcpServerInfo(
+            @Value("${spring.ai.mcp.server.enabled:true}") boolean enabled,
+            @Value("${spring.ai.mcp.server.streamable-http.mcp-endpoint:/mcp}") String endpoint,
+            @Value("${NEXTCP2_OAUTH_RESOURCE:}") String resourceUrl,
+            @Value("${NEXTCP2_OAUTH_ISSUER:}") String issuer)
+    {
+        return new McpServerInfoDto(enabled, endpoint, resourceUrl, issuer);
     }
 
     @GetMapping("/availableDeviceDriver")
@@ -214,63 +218,6 @@ public class RestConfigurationService
             log.error("saveFileServerConfig", e);
             throw new ResponseStatusException(HttpStatus.EXPECTATION_FAILED, "saving file server config failed : " + e.getMessage());
         }
-    }
-
-    @PostMapping("/saveAiConfig")
-    public void saveAiConfig(@RequestBody AiConfig aiConfig)
-    {
-        try
-        {
-            serverConfigService.updateAiConfig(aiConfig);
-        }
-        catch (Exception e)
-        {
-            log.error("saveAiConfig", e);
-            throw new ResponseStatusException(HttpStatus.EXPECTATION_FAILED, "saving AI config failed : " + e.getMessage());
-        }
-    }
-
-    /**
-     * Returns the AI providers supported by this backend (derived from the
-     * implemented chat-model builders), used to populate the provider dropdown.
-     */
-    @GetMapping("/getAiProviders")
-    public AiProvidersDto getAiProviders()
-    {
-        AiProvidersDto dto = new AiProvidersDto();
-        dto.providers = aiModelCatalog.getSupportedProviders();
-        return dto;
-    }
-
-    /**
-     * Returns the models available for the provider of the given (possibly not yet
-     * saved) AI configuration, used to populate the model dropdown. Takes the edited
-     * configuration from the client so the list follows provider/base URL changes
-     * without saving first. For an OpenAI-compatible provider this queries
-     * {@code {aiBaseUrl}/models} live; for Google a curated static list is returned.
-     */
-    @PostMapping("/listAiModels")
-    public AiModelsDto listAiModels(@RequestBody AiConfig aiConfig)
-    {
-        AiModelsDto dto = new AiModelsDto();
-        dto.provider = (aiConfig != null) ? aiConfig.aiProvider : null;
-        dto.models = aiModelCatalog.getAvailableModels(aiConfig);
-        return dto;
-    }
-
-    /**
-     * Returns the server-side tools offered by the OpenAI-compatible endpoint of the
-     * given (possibly not yet saved) AI configuration (e.g. OpenWebUI
-     * {@code {aiBaseUrl}/v1/tools/}), used to populate the tool checkboxes in the AI
-     * settings. Takes the edited configuration from the client so the list follows
-     * provider/base URL changes without saving first.
-     */
-    @PostMapping("/listAiTools")
-    public AiToolsDto listAiTools(@RequestBody AiConfig aiConfig)
-    {
-        AiToolsDto dto = new AiToolsDto();
-        dto.tools = aiModelCatalog.listServerTools(aiConfig);
-        return dto;
     }
 
     @PostMapping("/saveMediaRendererConfig")
