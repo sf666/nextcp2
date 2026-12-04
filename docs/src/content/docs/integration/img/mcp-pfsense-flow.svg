@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="528" viewBox="0 0 600 528" role="img" aria-labelledby="title description">
+  <title id="title">MCP request flow through pfSense and HAProxy</title>
+  <desc id="description">ChatGPT connects over HTTPS on port 443 to HAProxy on pfSense. ACME supplies the TLS certificate to HAProxy. HAProxy forwards requests over the private network to agentgateway on port 8080. Agentgateway checks bearer tokens for MCP requests and routes them to nextCP/2 on port 8085 or to other MCP services. OAuth routes for nextCP/2 reach its integrated OAuth server.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M1 1L6 4L1 7" fill="none" stroke="#90b5ff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <marker id="cert-arrow" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M1 1L6 4L1 7" fill="none" stroke="#67e5c4" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+  </defs>
+  <rect x="1" y="1" width="598" height="526" rx="22" fill="#0c1525" stroke="#334867" stroke-width="2"/>
+  <path d="M26 262H574" stroke="#566a8a" stroke-dasharray="6 6"/>
+  <rect x="425" y="251" width="149" height="22" rx="6" fill="#0c1525"/>
+  <text x="566" y="267" fill="#a9bcdc" font-family="system-ui, sans-serif" font-size="12" font-weight="700" letter-spacing="0.8" text-anchor="end">PRIVATE NETWORK</text>
+
+  <g stroke-width="1.5">
+    <rect x="28" y="28" width="354" height="78" rx="13" fill="#162844" stroke="#5675a6"/>
+    <rect x="28" y="160" width="354" height="78" rx="13" fill="#12363a" stroke="#489a8d"/>
+    <rect x="426" y="160" width="146" height="78" rx="13" fill="#12363a" stroke="#489a8d"/>
+    <rect x="28" y="294" width="354" height="78" rx="13" fill="#162844" stroke="#5675a6"/>
+    <rect x="28" y="422" width="354" height="78" rx="13" fill="#192d4a" stroke="#83a6e4"/>
+    <rect x="426" y="422" width="146" height="78" rx="13" fill="#192d4a" stroke="#83a6e4"/>
+  </g>
+  <g fill="none" stroke="#90b5ff" stroke-width="2" marker-end="url(#arrow)">
+    <path d="M205 107V154"/>
+    <path d="M205 239V288"/>
+    <path d="M205 373V416"/>
+    <path d="M383 333H490Q499 333 499 342V416"/>
+  </g>
+  <path d="M420 199H388" fill="none" stroke="#67e5c4" stroke-width="2" stroke-dasharray="4 3" marker-end="url(#cert-arrow)"/>
+
+  <g font-family="system-ui, sans-serif">
+    <g fill="#f3f7ff" font-size="25" font-weight="700">
+      <text x="48" y="63">ChatGPT</text>
+      <text x="48" y="195">HAProxy on pfSense</text>
+      <text x="444" y="194" font-size="22">ACME</text>
+      <text x="48" y="329">agentgateway</text>
+      <text x="48" y="457">nextCP/2</text>
+      <text x="444" y="457" font-size="19">Other MCP</text>
+    </g>
+    <g fill="#d0ddee" font-size="16">
+      <text x="48" y="87">Connects to mcp.example.com</text>
+      <text x="48" y="219">Terminates TLS</text>
+      <text x="444" y="218" font-size="14">TLS certificate</text>
+      <text x="48" y="353">MCP gateway · validates access tokens</text>
+      <text x="48" y="481">MCP tools and OAuth server</text>
+      <text x="444" y="481" font-size="14">services</text>
+    </g>
+    <g fill="#b9cffb" font-size="14" font-weight="650">
+      <text x="221" y="136">HTTPS · 443</text>
+      <text x="221" y="254">HTTP · 8080</text>
+      <text x="221" y="400">HTTP · 8085</text>
+    </g>
+  </g>
+</svg>

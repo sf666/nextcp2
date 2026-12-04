@@ -3,6 +3,9 @@ title: MCP and ChatGPT
 description: Connect an external MCP client to nextCP/2 through the OAuth gateway.
 ---
 
+import { Image } from 'astro:assets';
+import pfSenseFlow from './img/mcp-pfsense-flow.svg';
+
 nextCP/2 exposes its UPnP tools through a Streamable HTTP MCP server. ChatGPT or another MCP client runs the conversation and calls the tools you make available through your gateway.
 
 ## Find the MCP endpoint
@@ -27,7 +30,7 @@ For later credential changes, enter the current OAuth password. Leave a new cred
 ## Configure the gateway
 
 1. Route the public MCP endpoint through a gateway that validates bearer tokens before forwarding requests to the private nextCP/2 MCP endpoint. Validate the signature, expiration, issuer and exact resource audience. Require the `nextcp2.read` scope and expose only the tools you want clients to use. The scope name itself does not filter the forwarded tools.
-2. Route the public `/nextcp2-oauth/*` paths and `/.well-known/oauth-authorization-server/nextcp2-oauth` to the same nextCP/2 instance and web port. Forward the external HTTPS scheme and host and enable **Behind reverse proxy** in nextCP/2 when the gateway terminates TLS. Keep `/ConfigurationService` on the private network.
+2. Route the public `/nextcp2-oauth/*` paths and `/.well-known/oauth-authorization-server/nextcp2-oauth` to the same nextCP/2 instance and web port. Forward the public HTTPS scheme and host. Enable **Behind reverse proxy** in nextCP/2 when TLS terminates upstream. Keep `/ConfigurationService` on the private network.
 3. Configure the gateway's OAuth protected resource metadata. For `https://mcp.example.com/mcp`, publish the following at `https://mcp.example.com/.well-known/oauth-protected-resource/mcp`.
 
    ```json
@@ -39,6 +42,35 @@ For later credential changes, enter the current OAuth password. Leave a new cred
    ```
 
 4. Verify that an unauthenticated MCP request returns HTTP 401 with a `WWW-Authenticate` Bearer challenge whose `resource_metadata` points to that metadata URL. Check that the authorization server metadata identifies the same issuer, advertises `S256` for PKCE and provides public authorization, token and signing-key endpoints. Keep Streamable HTTP responses unbuffered at the gateway.
+
+## Example with pfSense, ACME and HAProxy
+
+This example uses one public name, `mcp.example.com`, and **agentgateway** as the MCP gateway. HAProxy terminates HTTPS on pfSense and forwards requests to agentgateway on the private network. Agentgateway validates access to MCP and forwards the OAuth routes to nextCP/2, which issues the tokens.
+
+<Image src={pfSenseFlow} alt="ChatGPT connects on HTTPS port 443 to HAProxy on pfSense, which receives its certificate from ACME. HAProxy forwards to agentgateway on private port 8080. Agentgateway validates MCP access tokens and routes requests to nextCP/2 on port 8085 or to other MCP services." />
+
+Other MCP services, such as a home automation or mail server, can use the same gateway with their own public paths and authentication policies.
+
+### Public HTTPS on pfSense
+
+1. Point the public DNS record for `mcp.example.com` at the public address used by the pfSense firewall and allow incoming TCP port 443 to the HAProxy listener.
+2. In the pfSense ACME package, issue a certificate for that name. DNS-01 validation uses a DNS TXT record and requires no inbound validation port. Enable scheduled renewal and configure a post-renew action to reload or restart HAProxy so it serves the renewed certificate. [ACME certificate setup](https://docs.netgate.com/pfsense/en/latest/packages/acme/certificate.html) · [Validation methods](https://docs.netgate.com/pfsense/en/latest/packages/acme/settings-validation.html) · [Renewal actions](https://docs.netgate.com/pfsense/en/latest/packages/acme/settings-certs.html)
+3. Configure an HTTPS frontend in the HAProxy package with the ACME certificate. Match the public hostname and select an HTTP backend pointing to your private MCP gateway, for example `gateway.example.internal:8080`. Preserve the original `Host`. Strip client-supplied `Forwarded` and `X-Forwarded-*` headers, then set `X-Forwarded-Proto: https`, `X-Forwarded-Host: mcp.example.com` and `X-Forwarded-Port: 443`. Keep the connection open for Streamable HTTP responses. [Netgate HAProxy package documentation](https://docs.netgate.com/pfsense/en/latest/packages/haproxy.html)
+
+### Gateway routes and nextCP/2 backend
+
+In this example, the gateway reaches nextCP/2 at `http://nextcp2.example.internal:8085`. It passes the trusted forwarding headers to that backend. Enable **Behind reverse proxy** in nextCP/2 and enter `https://mcp.example.com/nextcp2-oauth` as the issuer and `https://mcp.example.com/mcp` as the public MCP URL.
+
+| Public path on `mcp.example.com` | Gateway behavior |
+| --- | --- |
+| `/mcp` | Require a valid access token with the public issuer, audience `https://mcp.example.com/mcp` and scope `nextcp2.read`. Forward accepted requests to the private `/mcp` endpoint. |
+| `/.well-known/oauth-protected-resource/mcp` | Serve the protected resource metadata from the previous section. |
+| `/.well-known/oauth-authorization-server/nextcp2-oauth` | Forward to nextCP/2 at the same path so clients can discover its OAuth endpoints. |
+| `/nextcp2-oauth/*` | Forward to nextCP/2 at the original path for sign-in, token exchange and the signing-key endpoint. Apply bearer-token validation to `/mcp` so clients can reach these OAuth endpoints before they have a token. |
+
+Point the gateway's signature check at the nextCP/2 signing keys, for example `http://nextcp2.example.internal:8085/nextcp2-oauth/oauth2/jwks`. Keep the gateway's private listener, nextCP/2's web port and the web UI on your private network. [JWT validation in agentgateway](https://agentgateway.dev/docs/standalone/latest/documentation/configuration/security/authentication/jwt-authn/)
+
+From outside the private network, check that the discovery URL and `https://mcp.example.com/nextcp2-oauth/oauth2/jwks` both return HTTP 200. An MCP request without an access token should return HTTP 401 with the OAuth discovery challenge.
 
 ## Connect ChatGPT
 
