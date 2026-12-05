@@ -14,6 +14,8 @@ import {
   SearchRequestDto,
 } from './../dto.d';
 import { Injectable, signal, inject } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { catchError, EMPTY, of, Subject, switchMap } from 'rxjs';
 import { debounce } from 'src/app/global';
 import { MusicLibraryService } from '../music-library/music-library.service';
 import { TransportService } from '../transport.service';
@@ -57,6 +59,9 @@ export class GlobalSearchService {
   public quickSearchResultList = signal<SearchResultDto>(
     this.dtoGeneratorService.generateEmptySearchResultDto(),
   );
+  private readonly radioSearchRequests = new Subject<SearchRequestDto | undefined>();
+  private readonly quickRadioResult_ = signal<SearchResultDto | undefined>(undefined);
+  public readonly quickRadioResult = this.quickRadioResult_.asReadonly();
   public quickSearchQueryString = signal('');
   private quickSearchPanelVisible_ = signal(false);
   private MIN_SEARCH_LEN = 2;
@@ -67,21 +72,31 @@ export class GlobalSearchService {
 
   toggleGlobalSearch(): void {
     this.globalSearch.update((value) => !value);
+    this.executeSearchWithCurrentQuickSearchValue();
   }
 
   private doSearchThrotteled = (): void => {
-    let containerId = '0';
-    if (!this.globalSearch()) {
-      containerId = this.musicLibraryService.currentContainerId();
+    const query = this.quickSearchQueryString();
+    const server = this.deviceService.selectedMediaServerDevice().udn;
+    if (query.length <= this.MIN_SEARCH_LEN) {
+      return;
     }
+    if (!server) {
+      this.quickSearchPanelVisible_.set(false);
+      return;
+    }
+    const containerId = this.searchContainerId();
     this.contentDirectoryService
       .quickSearch(
         this.currentSearchText,
         '',
-        this.deviceService.selectedMediaServerDevice().udn,
+        server,
         containerId,
       )
       .subscribe((data) => this.searchResultReceived(data));
+    this.radioSearchRequests.next(
+      this.dtoGeneratorService.generateQuickSearchDto(query, server, '', containerId),
+    );
   };
 
   constructor() {
@@ -89,6 +104,12 @@ export class GlobalSearchService {
       this.getSearchDelay(),
       this.doSearchThrotteled,
     );
+    this.radioSearchRequests.pipe(
+      switchMap((request) => request ? this.contentDirectoryService.searchRadioMetadataOnly(request).pipe(
+        catchError(() => of(this.dtoGeneratorService.generateEmptySearchResultDto())),
+      ) : EMPTY),
+      takeUntilDestroyed(),
+    ).subscribe((result) => this.quickRadioResult_.set(result));
   }
 
   getSearchDelay(): number {
@@ -158,30 +179,29 @@ export class GlobalSearchService {
   }
 
   public executeSearchWithCurrentQuickSearchValue(): void {
-    if (this.quickSearchQueryString() === '') {
-      this.quickSearchPanelVisible_.set(false);
-    } else {
-      if (
-        this.quickSearchQueryString() &&
-        this.quickSearchQueryString().length > this.MIN_SEARCH_LEN
-      ) {
-        this.quickSearchPanelVisible_.set(true);
-        this.currentSearchText = this.quickSearchQueryString().replace(
-          /"/g,
-          '""',
-        );
-        this.doSearch();
-      }
+    this.clearRadioSearch();
+    const query = this.quickSearchQueryString();
+    const hasQuery = query.length > this.MIN_SEARCH_LEN;
+    this.quickSearchPanelVisible_.set(hasQuery);
+    if (hasQuery) {
+      this.currentSearchText = query.replace(/"/g, '""');
+      this.doSearch();
     }
   }
 
   clearSearch(): void {
     this.quickSearchQueryString.set('');
+    this.clearRadioSearch();
     this.quickSearchResultList.set(
       this.dtoGeneratorService.generateEmptySearchResultDto(),
     );
     this.quickSearchPanelVisible_.set(false);
     this.currentSearchText = '';
+  }
+
+  private clearRadioSearch(): void {
+    this.radioSearchRequests.next(undefined);
+    this.quickRadioResult_.set(undefined);
   }
 
   public setSelectedContainer(container: ContainerDto): void {
@@ -227,7 +247,7 @@ export class GlobalSearchService {
    * ContentDirectoryService instead — an instance the library view never
    * browses, so the id was usually empty and the toggle had no effect on them.
    */
-  private showAllContainerId(): string {
+  private searchContainerId(): string {
     if (this.globalSearch()) {
       return '0';
     }
@@ -240,6 +260,7 @@ export class GlobalSearchService {
   /** Sort criteria the backend expects per search type. */
   private static readonly SHOW_ALL_SORT: Record<ShowAllType, string> = {
     items: '',
+    radio: '',
     album: '-ums:likedAlbum',
     artists: '',
     playlists: '',
@@ -273,16 +294,15 @@ export class GlobalSearchService {
   /**
    * How many hits of a type the current query has.
    *
-   * Comes from the quick search that filled the dropdown — one request already
-   * reports the totals for all four types, so the result page can label its type
-   * bar without asking again. Zero once the search is cleared, which is only
-   * after the result page has been left.
+   * Uses the totals received by the dropdown without an extra request from the result page.
    */
   public resultTotal(type: ShowAllType): number {
     const result = this.quickSearchResultList();
     switch (type) {
       case 'items':
         return result.musicItemsTotal ?? 0;
+      case 'radio':
+        return this.quickRadioResult()?.radioItemsTotal ?? 0;
       case 'album':
         return result.albumItemsTotal ?? 0;
       case 'artists':
@@ -302,7 +322,7 @@ export class GlobalSearchService {
       this.quickSearchQueryString(),
       this.deviceService.selectedMediaServerDevice().udn,
       sortCriteria,
-      this.showAllContainerId(),
+      this.searchContainerId(),
       0,
       GlobalSearchService.SHOW_ALL_COUNT,
     );

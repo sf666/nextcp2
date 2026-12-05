@@ -79,6 +79,11 @@ public class SearchSupport
     /** Finds playable broadcasts, ordered by user rating and then by title match. */
     public List<ItemDto> findRadioBroadcasts(String stationName)
     {
+        return findRadioBroadcasts(stationName, "0");
+    }
+
+    private List<ItemDto> findRadioBroadcasts(String stationName, String containerId)
+    {
         String title = StringUtils.normalizeSpace(stationName);
         if (StringUtils.isBlank(title))
         {
@@ -86,14 +91,14 @@ public class SearchSupport
         }
 
         Set<String> words = stationWords(title);
-        List<ItemDto> matches = searchRadioBroadcasts(title);
+        List<ItemDto> matches = searchRadioBroadcasts(title, containerId);
         matches.removeIf(item -> !StringUtils.containsIgnoreCase(item.title, title));
         if (matches.isEmpty() && words.size() > 1)
         {
             // A spoken name can have the right words in a different order from the catalog.
             String keyword = words.stream().max(Comparator.comparingInt(String::length)
                 .thenComparing(Comparator.naturalOrder())).orElseThrow();
-            matches = searchRadioBroadcasts(keyword);
+            matches = searchRadioBroadcasts(keyword, containerId);
             matches.removeIf(item -> !stationWords(item.title).containsAll(words));
         }
 
@@ -112,10 +117,10 @@ public class SearchSupport
             .filter(word -> !word.isEmpty()).collect(Collectors.toSet());
     }
 
-    private List<ItemDto> searchRadioBroadcasts(String title)
+    private List<ItemDto> searchRadioBroadcasts(String title, String containerId)
     {
         SearchInput input = new SearchInput();
-        input.ContainerID = "0";
+        input.ContainerID = containerId;
         input.SearchCriteria = "upnp:class = \"%s\" and dc:title contains \"%s\""
             .formatted(AUDIO_BROADCAST_CLASS, title.replace("\"", "\"\""));
         input.Filter = "*";
@@ -309,10 +314,12 @@ public class SearchSupport
         dto.albumItems = new ArrayList<ContainerDto>();
         dto.artistItems = new ArrayList<ContainerDto>();
         dto.musicItems = new ArrayList<>();
+        dto.radioItems = List.of();
         dto.playlistItems = new ArrayList<>();
         dto.albumItemsTotal = 0;
         dto.artistItemsTotal = 0;
         dto.musicItemsTotal = 0;
+        dto.radioItemsTotal = 0;
         dto.playlistItemsTotal = 0;
         return dto;
     }
@@ -347,6 +354,22 @@ public class SearchSupport
         searchAndAddMusicItems(searchRequest.searchRequest, searchRequest.sortCriteria, container, adjustRequestCount(searchRequest.requestCount), searchRequest.parentObjectID);
 
         return container;
+    }
+
+    public SearchResultDto searchAllRadio(SearchRequestDto request)
+    {
+        SearchResultDto result = initEmptySearchResultContainer();
+        if (!contentDirectoryService.hasAction("Search"))
+        {
+            return result;
+        }
+
+        List<ItemDto> matches = findRadioBroadcasts(request.searchRequest, getContainerId(request.parentObjectID));
+        int start = (int) Math.clamp(request.startElement == null ? 0L : request.startElement, 0, matches.size());
+        int count = (int) Math.min(adjustRequestCount(request.requestCount), matches.size() - start);
+        result.radioItems = matches.subList(start, start + count);
+        result.radioItemsTotal = matches.size();
+        return result;
     }
 
     public SearchResultDto searchAllArtists(SearchRequestDto searchRequest)

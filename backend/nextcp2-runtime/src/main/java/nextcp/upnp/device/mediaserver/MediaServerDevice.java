@@ -118,6 +118,10 @@ public class MediaServerDevice extends BaseDevice {
 		return searchSupportDelegate.searchAllItems(searchRequest);
 	}
 
+	public SearchResultDto searchAllRadio(SearchRequestDto searchRequest) {
+		return searchSupportDelegate.searchAllRadio(searchRequest);
+	}
+
 	public SearchResultDto searchAllArtists(SearchRequestDto searchRequest) {
 		return searchSupportDelegate.searchAllArtists(searchRequest);
 	}

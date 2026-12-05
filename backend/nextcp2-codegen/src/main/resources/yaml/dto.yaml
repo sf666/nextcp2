@@ -557,10 +557,12 @@ SearchRequestDto:
 SearchResultDto:
    parentID: String
    musicItems: List<ItemDto>
+   radioItems: List<ItemDto>
    albumItems: List<ContainerDto>
    artistItems: List<ContainerDto>
    playlistItems: List<ContainerDto>
    musicItemsTotal: Integer
+   radioItemsTotal: Integer
    albumItemsTotal: Integer
    artistItemsTotal: Integer
    playlistItemsTotal: Integer

@@ -151,10 +151,12 @@ export class DtoGeneratorService {
       albumItems: [],
       artistItems: [],
       musicItems: [],
+      radioItems: [],
       playlistItems: [],
       albumItemsTotal: 0,
       artistItemsTotal: 0,
       musicItemsTotal: 0,
+      radioItemsTotal: 0,
       playlistItemsTotal: 0,
     }
   }

@@ -1,6 +1,6 @@
 /* tslint:disable */
 /* eslint-disable */
-// Generated using typescript-generator version 4.1.1 on 2026-12-04 11:10:35.
+// Generated using typescript-generator version 4.1.1 on 2026-12-05 11:09:22.
 
 export interface AddRadioStationRequest {
     serverUdn: string;
@@ -488,10 +488,12 @@ export interface SearchRequestDto {
 export interface SearchResultDto {
     parentID: string;
     musicItems: ItemDto[];
+    radioItems: ItemDto[];
     albumItems: ContainerDto[];
     artistItems: ContainerDto[];
     playlistItems: ContainerDto[];
     musicItemsTotal: number;
+    radioItemsTotal: number;
     albumItemsTotal: number;
     artistItemsTotal: number;
     playlistItemsTotal: number;

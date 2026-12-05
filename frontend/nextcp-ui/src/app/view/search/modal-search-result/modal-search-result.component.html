@@ -57,7 +57,37 @@
     }
   </div>
 
-  <!-- Second section : Album matches -->
+  @let radio = globalSearchService.quickRadioResult();
+  <div class="section-box" [attr.aria-busy]="!radio">
+    <div class="sec-head flex justify-between mb-3">
+      <div class="search-title">Radio Stations</div>
+      @if (radio && radio.radioItemsTotal > 0) {
+        <button type="button" class="search-show-all" (click)="globalSearchService.showAllType('radio')">
+          show all ({{radio.radioItemsTotal}})
+        </button>
+      }
+    </div>
+    @if (radio) {
+      @for (station of radio.radioItems; track station.objectID) {
+        <div class="search-result flex justify-between">
+          <button type="button" class="search-row flex flex-1 min-w-0 text-left" (click)="globalSearchService.musicItemSelected(station)">
+            <img [src]="station.albumArtUrl" class="cropImg searchImgHeight align-self-center" alt="">
+            <div class="row-text min-w-0">
+              <div class="title">{{station.title}}</div>
+            </div>
+          </button>
+          <button type="button" class="result-options" (click)="showSongPopup($event, station)"
+                  [attr.aria-label]="'Options for ' + station.title">
+            <span class="material-symbols-outlined text-white text-2xl" aria-hidden="true">more_vert</span>
+          </button>
+        </div>
+      } @empty {
+        <div class="no-match">no match</div>
+      }
+    } @else {
+      <div class="no-match">searching…</div>
+    }
+  </div>
 
   <div class="section-box">
     <div class="sec-head flex justify-between mb-3">

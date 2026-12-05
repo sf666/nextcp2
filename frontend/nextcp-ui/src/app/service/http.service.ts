@@ -2,7 +2,7 @@ import { GenericResult } from './dto.d';
 import { GenericResultService } from './generic-result.service';
 import { HttpClient, HttpHeaders } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
-import { Subject, timeout } from 'rxjs';
+import { Observable, Subject, timeout } from 'rxjs';
 
 @Injectable({
   providedIn: 'root',
@@ -102,9 +102,7 @@ export class HttpService {
     timeoutMs: number = HttpService.DEFAULT_TIMEOUT_MS,
   ): Subject<T> {
     const ret = new Subject<T>();
-    this.http
-      .post<T>(base + path, payload)
-      .pipe(timeout(timeoutMs))
+    this.postRequest<T>(base, path, payload, timeoutMs)
       .subscribe({
         next: (data) => {
           ret.next(data);
@@ -120,6 +118,16 @@ export class HttpService {
         },
       });
     return ret;
+  }
+
+  /** A cancellable request for callers that handle their own errors. */
+  public postRequest<T>(
+    base: string,
+    path: string,
+    payload: unknown,
+    timeoutMs: number = HttpService.DEFAULT_TIMEOUT_MS,
+  ): Observable<T> {
+    return this.http.post<T>(base + path, payload).pipe(timeout(timeoutMs));
   }
 
   public postWithSuccessMessage<T>(

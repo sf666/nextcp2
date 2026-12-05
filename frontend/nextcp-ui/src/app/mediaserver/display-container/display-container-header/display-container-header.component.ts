@@ -330,15 +330,12 @@ export class DisplayContainerHeaderComponent implements OnInit {
     this.contentDirectoryService().searchContext(),
   );
 
-  /**
-   * Order of the type bar. Albums first because that is what most searches are
-   * aimed at, tracks after the two container kinds, playlists last — they are
-   * the rarest hit.
-   */
+  /** Order of the type bar, with radio next to tracks as in the dropdown. */
   private static readonly SEARCH_TABS: ShowAllType[] = [
+    'items',
+    'radio',
     'album',
     'artists',
-    'items',
     'playlists',
   ];
 
@@ -387,6 +384,7 @@ export class DisplayContainerHeaderComponent implements OnInit {
    */
   private static readonly SEARCH_SYMBOL: Record<ShowAllType, string> = {
     items: 'music_note',
+    radio: 'radio',
     album: 'album',
     artists: 'artist',
     playlists: 'queue_music',

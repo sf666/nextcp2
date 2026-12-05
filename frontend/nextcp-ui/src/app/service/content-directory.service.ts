@@ -111,7 +111,7 @@ const ITEM_ART_FIELDS: (keyof ItemDto)[] = [
 export interface SearchContext {
   /** What the user searched for. */
   query: string;
-  /** Which of the four quick-search sections the hits came from. */
+  /** Which quick-search section the hits came from. */
   type: ShowAllType;
   /** Object id of the folder to return to. */
   returnObjectId: string;
@@ -126,16 +126,17 @@ export interface SearchContext {
 }
 
 /**
- * Which of the four quick-search sections a "show all" came from.
+ * Which quick-search section a "show all" came from.
  *
  * Declared here rather than next to the search service: that service already
  * imports this one, so the reverse direction would be a circular import.
  */
-export type ShowAllType = 'items' | 'album' | 'artists' | 'playlists';
+export type ShowAllType = 'items' | 'radio' | 'album' | 'artists' | 'playlists';
 
 /** Backend endpoint per search type. */
 const SEARCH_URI: Record<ShowAllType, string> = {
   items: '/searchAllItems',
+  radio: '/searchAllRadio',
   album: '/searchAllAlbum',
   artists: '/searchAllArtists',
   playlists: '/searchAllPlaylist',
@@ -150,6 +151,7 @@ export const SEARCH_TYPE_LABEL: Record<
   { one: string; many: string }
 > = {
   items: { one: 'track', many: 'tracks' },
+  radio: { one: 'radio station', many: 'radio stations' },
   album: { one: 'album', many: 'albums' },
   artists: { one: 'artist', many: 'artists' },
   playlists: { one: 'playlist', many: 'playlists' },
@@ -1504,6 +1506,10 @@ export class ContentDirectoryService {
     );
   }
 
+  public searchRadioMetadataOnly(request: SearchRequestDto): Observable<SearchResultDto> {
+    return this.httpService.postRequest<SearchResultDto>(this.baseUri, SEARCH_URI.radio, request);
+  }
+
   private applySearchResult(type: ShowAllType, data: SearchResultDto): void {
     const ci = this.dtoGeneratorService.generateEmptyContainerItemDto();
     // Each kind of hit goes into the list the display container renders it with.
@@ -1514,6 +1520,10 @@ export class ContentDirectoryService {
     switch (type) {
       case 'items':
         ci.items = data.musicItems ?? [];
+        count = ci.items.length;
+        break;
+      case 'radio':
+        ci.items = data.radioItems ?? [];
         count = ci.items.length;
         break;
       case 'album':

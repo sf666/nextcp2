@@ -19,6 +19,7 @@ import nextcp.domainmodel.device.mediaserver.search.SearchSupport;
 import nextcp.dto.Config;
 import nextcp.dto.McpConfig;
 import nextcp.dto.PlayRequestDto;
+import nextcp.dto.SearchRequestDto;
 import nextcp.rest.DtoBuilder;
 import nextcp.upnp.GenActionException;
 import nextcp.upnp.device.DeviceRegistry;
@@ -109,6 +110,30 @@ class McpRadioToolsTest {
 		assertTrue(response.contains("Jazz Low (1 out of 5 stars)"), response);
 		assertFalse(response.contains(BEST_URL), response);
 		verify(renderer, never()).playStream(any());
+	}
+
+	@Test
+	void libraryRadioSearchKeepsItsScopeAndPagesRankedResults() {
+		when(contentDirectory.hasAction("Search")).thenReturn(true);
+		when(contentDirectory.search(any())).thenReturn(didl(
+			item("1", "Jazz Low", BROADCAST_CLASS, 1, "http://media.example/jazz.mp3"),
+			item("2", "Jazz High", BROADCAST_CLASS, 5, BEST_URL),
+			item("3", "Jazz Middle", BROADCAST_CLASS, 3, "http://media.example/jazz-middle.mp3")));
+		var request = new SearchRequestDto();
+		request.parentObjectID = "radio-folder";
+		request.searchRequest = "Jazz";
+		request.startElement = 1L;
+		request.requestCount = 2L;
+
+		var result = new SearchSupport(contentDirectory, server).searchAllRadio(request);
+
+		assertEquals(3, result.radioItemsTotal);
+		assertEquals(List.of("Jazz Middle", "Jazz Low"), result.radioItems.stream().map(station -> station.title).toList());
+		assertTrue(result.musicItems.isEmpty());
+		var search = ArgumentCaptor.forClass(SearchInput.class);
+		verify(contentDirectory).search(search.capture());
+		assertEquals("radio-folder", search.getValue().ContainerID);
+		assertEquals("upnp:class = \"" + BROADCAST_CLASS + "\" and dc:title contains \"Jazz\"", search.getValue().SearchCriteria);
 	}
 
 	@Test

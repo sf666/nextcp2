@@ -124,6 +124,17 @@ public class RestContentDirectoryService extends BaseRestService {
 		}
 	}
 
+	@PostMapping("/searchAllRadio")
+	public SearchResultDto searchAllRadio(@RequestBody SearchRequestDto request) {
+		MediaServerDevice device = getMediaServerByUdn(request.mediaServerUDN);
+		try {
+			return device.searchAllRadio(request);
+		} catch (Exception e) {
+			log.debug("Radio search failed on {}", device.getFriendlyName(), e);
+			throw failed("The radio search failed", e);
+		}
+	}
+
 	@PostMapping("/searchAllPlaylist")
 	public SearchResultDto searchAllPlaylist(@RequestBody SearchRequestDto searchRequest) {
 		try {
