@@ -55,7 +55,11 @@ public interface IPlaylistService
 
     void insertContainer(ContainerItemDto items);
 
-    void insertAndPlayContainer(ContainerItemDto items);
+    default void insertAndPlayContainer(ContainerItemDto items) {
+        insertAndPlayContainer(items, null);
+    }
+
+    void insertAndPlayContainer(ContainerItemDto items, Boolean shuffle);
 
 	void insertNext(InsertInput inp);
 

@@ -13,6 +13,7 @@ import org.jupnp.support.model.DIDLContent;
 import org.jupnp.support.model.container.Container;
 import org.jupnp.support.model.item.AudioBroadcast;
 import org.jupnp.support.model.item.Item;
+import org.jupnp.support.model.item.MusicTrack;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -39,6 +40,7 @@ public class SearchSupport
 
     private static final String UPNP_RATING = "upnp:rating";
     private static final String AUDIO_BROADCAST_CLASS = AudioBroadcast.CLASS.getValue();
+    public static final String ALBUM_CLASS = "object.container.album";
     private static final Pattern WORD_SEPARATOR = Pattern.compile("[^\\p{L}\\p{N}]+");
 
     private ContentDirectoryService contentDirectoryService = null;
@@ -222,7 +224,7 @@ public class SearchSupport
 
     private void searchAndAddAlbumContainer(String quickSearch, String sortCriteria, SearchResultDto container, long requestCount, String objectId)
     {
-        container.albumItemsTotal = searchAndAddContainer(quickSearch, sortCriteria, container.albumItems, "object.container.album", requestCount, objectId);
+        container.albumItemsTotal = searchAndAddContainer(quickSearch, sortCriteria, container.albumItems, ALBUM_CLASS, requestCount, objectId);
     }
 
     private void searchAndAddArtistContainer(String quickSearch, String sortCriteria, SearchResultDto container, long requestCount, String objectId)
@@ -232,27 +234,21 @@ public class SearchSupport
 
     private int searchAndAddContainer(String quickSearch, String sortCriteria, List<ContainerDto> container, String upnpClass, long requestCount, String parentObjectID)
     {
-        String searchCriteria;
-        if (!StringUtils.isAllBlank(quickSearch)) {
-        	searchCriteria = String.format("( upnp:class derivedfrom \"%s\" and dc:title contains \"%s\")", upnpClass, quickSearch);
-        } else {
-        	searchCriteria = String.format("( upnp:class derivedfrom \"%s\"  )", upnpClass);
+        return searchContainer(containerCriteria(quickSearch, upnpClass), sortCriteria, container, requestCount, parentObjectID);
+    }
+
+    private String containerCriteria(String title, String upnpClass)
+    {
+        if (StringUtils.isNotBlank(title)) {
+            return "( upnp:class derivedfrom \"%s\" and dc:title contains \"%s\")".formatted(upnpClass, title);
         }
-        return searchContainer(searchCriteria, sortCriteria, container, requestCount, parentObjectID);
+        return "( upnp:class derivedfrom \"%s\"  )".formatted(upnpClass);
     }
 
     /** Container search with a ready made criteria string. Returns the server's total match count. */
     private int searchContainer(String searchCriteria, String sortCriteria, List<ContainerDto> container, long requestCount, String parentObjectID)
     {
-        SearchInput searchInput = new SearchInput();
-        searchInput.ContainerID = getContainerId(parentObjectID);
-        searchInput.SearchCriteria = searchCriteria;
-        searchInput.StartingIndex = 0L;
-        searchInput.Filter = "*";
-        searchInput.RequestedCount = requestCount;
-        searchInput.SortCriteria = sortCriteria;
-
-        SearchOutput out = contentDirectoryService.search(searchInput);
+        SearchOutput out = search(searchCriteria, sortCriteria, requestCount, parentObjectID);
 
         DIDLContent didl;
         try
@@ -272,22 +268,10 @@ public class SearchSupport
 
     private void searchAndAddMusicItems(String quickSearch, String sortCriteria, SearchResultDto container, Long requestCount, String parentObjectID)
     {
-        StringBuilder sb = new StringBuilder();
-        sb.append("( upnp:class = \"object.item.audioItem.musicTrack\""); // upnp:class derivedfrom “object.container.person”
-        sb.append(String.format(" and dc:title contains \"%s\")", quickSearch));
-
-        SearchInput searchInput = new SearchInput();
-        searchInput.ContainerID = getContainerId(parentObjectID);
-        searchInput.SearchCriteria = sb.toString();
-        searchInput.StartingIndex = 0L;
-        searchInput.Filter = "*";
-        searchInput.RequestedCount = requestCount;
-        searchInput.SortCriteria = sortCriteria;
-
         DIDLContent didl;
         try
         {
-            SearchOutput out = contentDirectoryService.search(searchInput);
+            SearchOutput out = search(songCriteria(quickSearch), sortCriteria, requestCount, parentObjectID);
             container.musicItemsTotal = out.TotalMatches.intValue();
             didl = didlContent.generateDidlContent(out.Result);
             if (didl != null) 
@@ -299,6 +283,60 @@ public class SearchSupport
         {
             log.warn("search error", e);
         }
+    }
+
+    private String songCriteria(String title)
+    {
+        return "( upnp:class = \"%s\" and dc:title contains \"%s\")".formatted(MusicTrack.CLASS.getValue(), title);
+    }
+
+    private SearchOutput search(String criteria, String sortCriteria, long count, String parentObjectID)
+    {
+        SearchInput input = new SearchInput();
+        input.ContainerID = getContainerId(parentObjectID);
+        input.SearchCriteria = criteria;
+        input.StartingIndex = 0L;
+        input.Filter = "*";
+        input.RequestedCount = count;
+        input.SortCriteria = sortCriteria;
+        return contentDirectoryService.search(input);
+    }
+
+    /** Searches by a literal title and surfaces server errors to the MCP caller. */
+    public SearchResultDto searchMusicByTitle(String title, boolean album, long count)
+    {
+        SearchResultDto result = initEmptySearchResultContainer();
+        String escaped = title.replace("\"", "\"\"");
+        String criteria = album ? containerCriteria(escaped, ALBUM_CLASS) : songCriteria(escaped);
+        SearchOutput output = search(criteria, "", count, null);
+        if (Long.valueOf(0).equals(output.NumberReturned) && StringUtils.isBlank(output.Result))
+        {
+            return result;
+        }
+        DIDLContent didl;
+        try
+        {
+            didl = didlContent.generateDidlContent(output.Result);
+        }
+        catch (Exception e)
+        {
+            throw new IllegalStateException("The media server returned an invalid music search result.", e);
+        }
+        if (didl == null)
+        {
+            throw new IllegalStateException("The media server returned an invalid music search result.");
+        }
+        if (album)
+        {
+            addContainerObjects(result.albumItems, didl);
+            result.albumItemsTotal = output.TotalMatches == null ? result.albumItems.size() : output.TotalMatches.intValue();
+        }
+        else
+        {
+            addItemObjects(result.musicItems, didl);
+            result.musicItemsTotal = output.TotalMatches == null ? result.musicItems.size() : output.TotalMatches.intValue();
+        }
+        return result;
     }
 
 	private String getContainerId(String parentObjectID) {
@@ -329,7 +367,7 @@ public class SearchSupport
         for (Container didlObject : didl.getContainers())
         {
             ContainerDto containerDto = mediaServerDevice.getDtoBuilder().buildContainerDto(didlObject);
-            containerDto.mediaServerUDN = mediaServerDevice.getUDN().getIdentifierString();
+            containerDto.mediaServerUDN = mediaServerDevice.getUdnAsString();
             container.add(containerDto);
         }
     }
@@ -338,7 +376,7 @@ public class SearchSupport
     {
         for (Item item : didl.getItems())
         {
-            ItemDto itemDto = mediaServerDevice.getDtoBuilder().buildItemDto(item, mediaServerDevice.getUDN().getIdentifierString());
+            ItemDto itemDto = mediaServerDevice.getDtoBuilder().buildItemDto(item, mediaServerDevice.getUdnAsString());
             result.add(itemDto);
         }
     }

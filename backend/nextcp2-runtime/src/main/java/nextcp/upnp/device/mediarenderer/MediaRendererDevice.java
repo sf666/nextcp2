@@ -53,6 +53,7 @@ import nextcp.upnp.device.mediarenderer.volume.OhVolumeServiceEventListener;
 import nextcp.upnp.modelGen.avopenhomeorg.credentials1.CredentialsService;
 import nextcp.upnp.modelGen.avopenhomeorg.info1.InfoService;
 import nextcp.upnp.modelGen.avopenhomeorg.playlist1.PlaylistService;
+import nextcp.upnp.modelGen.avopenhomeorg.playlist1.actions.InsertInput;
 import nextcp.upnp.modelGen.avopenhomeorg.product1.ProductService;
 import nextcp.upnp.modelGen.avopenhomeorg.radio1.RadioService;
 import nextcp.upnp.modelGen.avopenhomeorg.time1.TimeService;
@@ -990,7 +991,8 @@ public class MediaRendererDevice extends BaseDevice implements ISchedulerService
 		log.debug("isPlaylistPlaying called ... ");
 		if (getProductService() != null) {		
 			log.debug("Device has product service. Checking current input source ... ");
-			if (getProductService().getCurrentInputSource().Type.equalsIgnoreCase("playlist")) {
+			var source = getProductService().getCurrentInputSource();
+			if (source != null && "Playlist".equalsIgnoreCase(source.Type)) {
 				log.debug("OhService : current input source is playlist ... ");
 				return true;
 			} else {
@@ -1042,6 +1044,45 @@ public class MediaRendererDevice extends BaseDevice implements ISchedulerService
                     });
             }
         }
+    }
+
+    /** Plays a library track and reports whether it reused an entry in the OpenHome queue. */
+    public boolean playTrack(PlayRequestDto request) {
+        preparePlayback(request);
+        CpPlaylistService internalQueue = getPlaylist();
+        if (internalQueue != null) {
+            internalQueue.playResource(request.streamUrl, request.streamMetadata);
+            return false;
+        }
+
+        IPlaylistService queue = getPlaylistServiceBridge();
+        if (queue != null && isPlaylistPlaying() && queue.seekId(request.streamUrl)) {
+            queue.play();
+            return true;
+        }
+        Upnp_AVTransportBridge bridge = getAvTransportBridge();
+        if (bridge != null) {
+            bridge.play(request.streamUrl, request.streamMetadata);
+        } else if (queue != null) {
+            InsertInput track = new InsertInput();
+            track.Uri = request.streamUrl;
+            track.Metadata = request.streamMetadata;
+            queue.seekId(queue.insertLast(track));
+            queue.play();
+        } else {
+            throw new IllegalStateException("The selected renderer has no music playback service.");
+        }
+        return false;
+    }
+
+    public void playContainer(ContainerItemDto items, Boolean shuffle) {
+        IPlaylistService queue = getPlaylistServiceBridge();
+        if (queue == null) {
+            throw new IllegalStateException("The selected renderer has no playlist service.");
+        }
+
+        preparePlayback(items);
+        queue.insertAndPlayContainer(items, shuffle);
     }
 
     private String readSinkProtocolInfo() {

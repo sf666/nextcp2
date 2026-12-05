@@ -25,7 +25,6 @@ import nextcp.upnp.device.mediarenderer.OpenHomeUtils;
 import nextcp.upnp.modelGen.avopenhomeorg.playlist1.PlaylistService;
 import nextcp.upnp.modelGen.avopenhomeorg.playlist1.PlaylistServiceEventListenerImpl;
 import nextcp.upnp.modelGen.avopenhomeorg.playlist1.actions.DeleteIdInput;
-import nextcp.upnp.modelGen.avopenhomeorg.playlist1.actions.IdArrayOutput;
 import nextcp.upnp.modelGen.avopenhomeorg.playlist1.actions.IdOutput;
 import nextcp.upnp.modelGen.avopenhomeorg.playlist1.actions.InsertInput;
 import nextcp.upnp.modelGen.avopenhomeorg.playlist1.actions.ReadInput;
@@ -334,39 +333,43 @@ public class OhPlaylistBridge extends PlaylistServiceEventListenerImpl implement
     @Override
     public void insertContainer(ContainerItemDto items)
     {
-    	try {
-        	log.info("[insertContainer] enter ... ");
-        	isInsertingContainerInPlaylist = true;
+        try {
+            insertContainerTracks(items, getLastSongId());
+        } catch (Exception e) {
+            log.error("insertContainer", e);
+        }
+    }
+
+    private void insertContainerTracks(ContainerItemDto items, long afterId)
+    {
+        isInsertingContainerInPlaylist = true;
+        try {
             int sumInsert = 0;
-            Long lastid = getLastSongId();
 
             for (ItemDto music : items.items)
             {
                 InsertInput insertInput = new InsertInput();
                 insertInput.Metadata = music.currentTrackMetadata;
                 insertInput.Uri = music.streamingURL;
-                insertInput.AfterId = lastid;
+                insertInput.AfterId = afterId;
 
                 // Workaround for some rare situations where a media player is reporting negative IDs.
                 long insertPos = insertLastInternal(insertInput);
                 if (insertPos < 0) {
                 	log.warn("device gave negative insert position {}. Assuming 0.", insertPos);
                 }
-                lastid = Math.max(0, insertPos);
-            	log.info("[insertContainer] adding uri {}. Received lastid {} ", music.streamingURL, lastid);
+                afterId = Math.max(0, insertPos);
+                log.info("[insertContainer] adding uri {}. Received lastid {} ", music.streamingURL, afterId);
                 sumInsert++;
                 if (sumInsert % 10 == 0)
                 {
                     waitSomeTime(20);
                 }
             }
-        	log.info("[insertContainer] added {} items", sumInsert);
-        	IdArrayOutput id = playlistService.idArray();
-        	log.info("Playlist items according to device state : {}", id.Array != null ? id.Array.length / 4 : "NULL");
-        	isInsertingContainerInPlaylist = false;    		
-    	} catch (Exception e) {
-    		log.error("insertContainer", e);
-    	}
+            log.info("[insertContainer] added {} items", sumInsert);
+        } finally {
+            isInsertingContainerInPlaylist = false;
+        }
     }
 
     private void waitSomeTime(int millis)
@@ -396,11 +399,14 @@ public class OhPlaylistBridge extends PlaylistServiceEventListenerImpl implement
     }
 
     @Override
-    public void insertAndPlayContainer(ContainerItemDto items)
+    public void insertAndPlayContainer(ContainerItemDto items, Boolean shuffle)
     {
-        deleteAll();
+        playlistService.deleteAll();
+        if (shuffle != null) {
+            setShuffle(shuffle);
+        }
         waitSomeTime(30);
-        insertContainer(items);
+        insertContainerTracks(items, 0);
         waitSomeTime(30);
         play();
     }

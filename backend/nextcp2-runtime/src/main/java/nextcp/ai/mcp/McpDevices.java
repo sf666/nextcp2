@@ -1,10 +1,17 @@
 package nextcp.ai.mcp;
 
+import static nextcp.domainmodel.device.mediaserver.search.SearchSupport.ALBUM_CLASS;
+
 import java.util.Collection;
+import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.stream.Collectors;
+import org.apache.commons.lang3.StringUtils;
+import org.jupnp.support.model.container.MusicAlbum;
+import org.jupnp.support.model.item.MusicTrack;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.tool.annotation.Tool;
@@ -15,6 +22,7 @@ import org.springframework.stereotype.Service;
 import jakarta.annotation.PostConstruct;
 import nextcp.config.FileConfigPersistence;
 import nextcp.dto.Config;
+import nextcp.dto.ContainerItemDto;
 import nextcp.dto.McpConfig;
 import nextcp.dto.MediaRendererDto;
 import nextcp.dto.MediaServerDto;
@@ -27,8 +35,7 @@ import nextcp.upnp.device.mediaserver.MediaServerDevice;
 import nextcp.util.FailureReason;
 
 /**
- * Defines MCP services related to UPnP device management, such as listing
- * available Media Renderers and selecting a specific renderer for interaction.
+ * Exposes UPnP device selection, media search, and playback through MCP.
  *
  * These services are intended to be called by the LLM when it needs to manage
  * or interact with UPnP devices in the system.
@@ -43,6 +50,7 @@ import nextcp.util.FailureReason;
 public class McpDevices {
 
 	private static final Logger log = LoggerFactory.getLogger(McpDevices.class);
+	private static final long MUSIC_SEARCH_LIMIT = 100;
 
 	@Autowired
 	private DeviceRegistry deviceRegistry = null;
@@ -99,9 +107,9 @@ public class McpDevices {
 
 	private void setSelectedMediaRenderer(MediaRendererDevice device) {
 		this.selectedMediaRenderer = device;
-		if (selectedMediaRenderer.hasOhPlaylistService()) {
-			log.info("Selected Media Renderer '{}' supports OpenHome Playlist Service. Reading station names ... ", device.getFriendlyName());
-			availableMediaRendererRadioStations = selectedMediaRenderer.getRadioServiceBridge().getRadioStations();
+		var radio = device.getRadioServiceBridge();
+		if (radio != null) {
+			availableMediaRendererRadioStations = radio.getRadioStations();
 		}
 	}
 
@@ -263,7 +271,7 @@ public class McpDevices {
 		MediaRendererDevice renderer;
 		ItemDto station;
 		try {
-			renderer = requireRadioRenderer();
+			renderer = requireRenderer();
 			station = findRadioStations(stationName).getFirst();
 		} catch (IllegalArgumentException | IllegalStateException e) {
 			return e.getMessage();
@@ -282,7 +290,178 @@ public class McpDevices {
 		}
 	}
 
-	private MediaRendererDevice requireRadioRenderer() {
+	@Tool(name = "search_songs_on_server", description = """
+		Finds songs by full or partial title on the selected Media Server, optionally filtered by artist.
+		Returns up to ten matches with their artist, album and UPnP object ID. Does not start playback.
+		Use selected_server or select_server if a server selection is needed.
+		""")
+	public String searchSongs(
+		@ToolParam(description = "The song title or part of it") String title,
+		@ToolParam(description = "The song artist, if known", required = false) String artist) {
+		return searchMusic(title, artist, false);
+	}
+
+	@Tool(name = "search_albums_on_server", description = """
+		Finds albums by full or partial title on the selected Media Server, optionally filtered by album artist.
+		Returns up to ten matches with their artist and UPnP object ID. Does not start playback.
+		Use selected_server or select_server if a server selection is needed.
+		""")
+	public String searchAlbums(
+		@ToolParam(description = "The album title or part of it") String title,
+		@ToolParam(description = "The album artist, if known", required = false) String artist) {
+		return searchMusic(title, artist, true);
+	}
+
+	@Tool(name = "play_song_on_renderer", description = """
+		Use this tool when the user asks to play a song by title. Searches the selected Media Server and plays
+		the song on the selected Media Renderer. No separate search call is needed. Include the artist if known.
+		If multiple equally good matches remain, ask the user which version to play and retry with its object ID
+		and the same title query. Use select_server or select_renderer if a device selection is needed.
+		""")
+	public String playSong(
+		@ToolParam(description = "The song title") String title,
+		@ToolParam(description = "The song artist, if known", required = false) String artist,
+		@ToolParam(description = "The UPnP object ID from a song search or ambiguity response", required = false) String objectId) {
+		return playMusic(title, artist, objectId, false);
+	}
+
+	@Tool(name = "play_album_on_renderer", description = """
+		Use this tool when the user asks to play an album by title. Searches the selected Media Server and
+		replaces the selected Media Renderer's queue with the album tracks in album order. Include the album
+		artist if known. If multiple equally good matches remain, ask the user which album to play and retry
+		with its object ID and the same title query. Use select_server or select_renderer if needed.
+		""")
+	public String playAlbum(
+		@ToolParam(description = "The album title") String title,
+		@ToolParam(description = "The album artist, if known", required = false) String artist,
+		@ToolParam(description = "The UPnP object ID from an album search or ambiguity response", required = false) String objectId) {
+		return playMusic(title, artist, objectId, true);
+	}
+
+	private record MusicMatch(String id, String title, String artist, String detail, ItemDto song) {
+		String label() {
+			String label = title;
+			if (StringUtils.isNotBlank(artist)) {
+				label += " — " + artist;
+			}
+			return StringUtils.isBlank(detail) ? label : label + " (" + detail + ")";
+		}
+	}
+
+	private record MusicMatches(List<MusicMatch> candidates, boolean partial) {}
+
+	private String searchMusic(String title, String artist, boolean album) {
+		try {
+			MusicMatches matches = findMusic(requireServer(), title, artist, album);
+			return describeMusic(matches.candidates());
+		} catch (IllegalArgumentException | IllegalStateException e) {
+			return e.getMessage();
+		}
+	}
+
+	private String playMusic(String title, String artist, String objectId, boolean album) {
+		MediaRendererDevice renderer;
+		MediaServerDevice server;
+		MusicMatches matches;
+		try {
+			renderer = requireRenderer();
+			server = requireServer();
+			matches = findMusic(server, title, artist, album);
+		} catch (IllegalArgumentException | IllegalStateException e) {
+			return e.getMessage();
+		}
+
+		List<MusicMatch> candidates = matches.candidates();
+		MusicMatch match;
+		if (StringUtils.isNotBlank(objectId)) {
+			match = candidates.stream().filter(candidate -> objectId.equals(candidate.id())).findFirst().orElse(null);
+			if (match == null) {
+				return message("mcp.music.search.unknownId", objectId, title);
+			}
+		} else {
+			match = candidates.getFirst();
+			if (matches.partial() || (candidates.size() > 1 && musicMatchOrder(title, artist).compare(match, candidates.get(1)) == 0)) {
+				return message("mcp.music.search.choose", describeMusic(candidates));
+			}
+		}
+
+		try {
+			if (album) {
+				ContainerItemDto tracks = server.browseChildren(match.id(), 0);
+				tracks.items = tracks.items.stream().filter(McpDevices::isPlayableTrack).toList();
+				if (tracks.items.isEmpty()) {
+					return message("mcp.music.album.empty", match.label());
+				}
+				renderer.playContainer(tracks, false);
+			} else {
+				ItemDto song = match.song();
+				renderer.playTrack(new PlayRequestDto(renderer.getAsDto(), song.streamingURL, song.currentTrackMetadata));
+			}
+			return message("mcp.music.play.accepted", match.label(), renderer.getFriendlyName());
+		} catch (RuntimeException e) {
+			String reason = FailureReason.of(e);
+			log.warn("Music playback failed on {}: {}", renderer.getFriendlyName(), reason);
+			return message("mcp.music.play.failed", match.label(), renderer.getFriendlyName(), reason);
+		}
+	}
+
+	private MusicMatches findMusic(MediaServerDevice server, String title, String artist, boolean album) {
+		if (StringUtils.isBlank(title)) {
+			throw new IllegalArgumentException(message("mcp.music.search.titleRequired"));
+		}
+		List<MusicMatch> matches;
+		boolean partial;
+		try {
+			var result = server.searchMusicByTitle(title.strip(), album, MUSIC_SEARCH_LIMIT);
+			if (album) {
+				partial = result.albumItemsTotal > result.albumItems.size();
+				matches = result.albumItems.stream()
+					.filter(item -> ALBUM_CLASS.equals(item.objectClass) || isUpnpClass(item.objectClass, MusicAlbum.CLASS.getValue()))
+					.map(item -> new MusicMatch(item.id, item.title, StringUtils.firstNonBlank(item.artist, item.creator), item.media_date, null))
+					.toList();
+			} else {
+				partial = result.musicItemsTotal > result.musicItems.size();
+				matches = result.musicItems.stream().filter(McpDevices::isPlayableTrack)
+					.map(item -> new MusicMatch(item.objectID, item.title, item.artistName, item.album, item)).toList();
+			}
+		} catch (RuntimeException e) {
+			String reason = FailureReason.of(e);
+			log.warn("Music search failed on {}: {}", server.getFriendlyName(), reason);
+			throw new IllegalStateException(message("mcp.music.search.failed", server.getFriendlyName(), reason), e);
+		}
+
+		var seenIds = new HashSet<String>();
+		List<MusicMatch> candidates = matches.stream()
+			.filter(match -> StringUtils.isNotBlank(match.id()) && StringUtils.isNotBlank(match.title()))
+			.filter(match -> StringUtils.isBlank(artist) || StringUtils.containsIgnoreCase(match.artist(), artist.strip()))
+			.sorted(musicMatchOrder(title, artist))
+			.filter(match -> seenIds.add(match.id())).toList();
+		if (candidates.isEmpty()) {
+			throw new IllegalStateException(message(partial ? "mcp.music.search.refine" : "mcp.music.search.noMatch",
+				title, server.getFriendlyName()));
+		}
+		return new MusicMatches(candidates, partial);
+	}
+
+	private static Comparator<MusicMatch> musicMatchOrder(String title, String artist) {
+		return Comparator.<MusicMatch, Boolean>comparing(match -> !title.strip().equalsIgnoreCase(match.title()))
+			.thenComparing(match -> StringUtils.isNotBlank(artist) && !artist.strip().equalsIgnoreCase(match.artist()));
+	}
+
+	private static boolean isPlayableTrack(ItemDto item) {
+		return isUpnpClass(item.objectClass, MusicTrack.CLASS.getValue()) && StringUtils.isNotBlank(item.streamingURL);
+	}
+
+	private static boolean isUpnpClass(String value, String base) {
+		return base.equals(value) || StringUtils.startsWith(value, base + ".");
+	}
+
+	private String describeMusic(List<MusicMatch> matches) {
+		return matches.stream().limit(10)
+			.map(match -> message("mcp.music.search.result", match.label(), match.id())).collect(Collectors.joining("\n"));
+	}
+
+	private MediaRendererDevice requireRenderer() {
 		McpConfig mcp = getMcpConfig();
 		MediaRendererDevice selected = selectedMediaRenderer;
 		String udn = selected == null ? (mcp == null ? null : mcp.selectedRendererUdn) : selected.getUdnAsString();
@@ -296,10 +475,7 @@ public class McpDevices {
 		return renderer;
 	}
 
-	private List<ItemDto> findRadioStations(String stationName) {
-		if (stationName == null || stationName.isBlank()) {
-			throw new IllegalArgumentException(message("mcp.radio.search.nameRequired"));
-		}
+	private MediaServerDevice requireServer() {
 		McpConfig mcp = getMcpConfig();
 		MediaServerDevice selected = selectedMediaServer;
 		String udn = selected == null ? (mcp == null ? null : mcp.selectedServerUdn) : selected.getUdnAsString();
@@ -310,6 +486,14 @@ public class McpDevices {
 		if (server == null) {
 			throw new IllegalStateException(message("mcp.device.server.select.notFound.response", selected == null ? udn : selected.getFriendlyName()));
 		}
+		return server;
+	}
+
+	private List<ItemDto> findRadioStations(String stationName) {
+		if (stationName == null || stationName.isBlank()) {
+			throw new IllegalArgumentException(message("mcp.radio.search.nameRequired"));
+		}
+		MediaServerDevice server = requireServer();
 		List<ItemDto> stations;
 		try {
 			stations = server.findRadioBroadcasts(stationName);

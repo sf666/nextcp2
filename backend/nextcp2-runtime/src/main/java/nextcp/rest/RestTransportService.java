@@ -43,24 +43,9 @@ public class RestTransportService extends BaseRestService {
 	public void playResource(@RequestBody PlayRequestDto playRequest) {
 		log.debug("playResource called ... ");
 		MediaRendererDevice device = checkPlayInput(playRequest);
-		device.preparePlayback(playRequest);
-		var playlist = device.getPlaylist();
-		if (playlist != null) {
-			playlist.playResource(playRequest.streamUrl, playRequest.streamMetadata);
-			return;
+		if (device.playTrack(playRequest)) {
+			publisher.publishEvent(new ToastrMessage(null, "info", "play song", "Skipping to song in playlist, continue playing from there."));
 		}
-		if (device.isPlaylistPlaying()) {
-			log.info("Playlist is playig. Try to find current song in playlist ... ");
-			if (device.getPlaylistServiceBridge().seekId(playRequest.streamUrl)) {
-				log.debug("playing streamURL from playlist ... ");
-				publisher.publishEvent(new ToastrMessage(null, "info", "play song", "Skipping to song in playlist, continue playing from there."));
-				return;
-			} else {
-				log.info("song not found in current playlist, playing as new stream ... ");
-			}
-		}
-		log.debug("try playing on AVTransport ... ");
-		device.getAvTransportBridge().play(playRequest.streamUrl, playRequest.streamMetadata);
 	}
 
 	@PostMapping("/seekSecondsAbsolute")

@@ -401,10 +401,6 @@ public class CpPlaylistService extends BaseAvTransportChangeEventImpl implements
 	}
 
 	@Override
-	public synchronized void insertAndPlayContainer(ContainerItemDto items) {
-		insertAndPlayContainer(items, null);
-	}
-
 	public synchronized void insertAndPlayContainer(ContainerItemDto items, Boolean shuffleMode) {
 		List<ItemDto> songs = new ArrayList<>();
 		for (ItemDto song : items.items) {

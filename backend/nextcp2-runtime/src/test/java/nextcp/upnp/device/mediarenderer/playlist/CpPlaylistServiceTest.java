@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doCallRealMethod;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
@@ -78,6 +79,7 @@ class CpPlaylistServiceTest {
 
 		playlist = new CpPlaylistService(renderer);
 		when(renderer.getPlaylist()).thenReturn(playlist);
+		doCallRealMethod().when(renderer).playTrack(any());
 	}
 
 	@Test
