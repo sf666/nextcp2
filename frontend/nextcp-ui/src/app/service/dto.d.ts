@@ -1,6 +1,6 @@
 /* tslint:disable */
 /* eslint-disable */
-// Generated using typescript-generator version 4.1.1 on 2026-12-05 11:09:22.
+// Generated using typescript-generator version 4.1.1 on 2026-12-05 13:29:34.
 
 export interface AddRadioStationRequest {
     serverUdn: string;

@@ -189,7 +189,7 @@ public class RestMediaRendererService implements ISongPlayedCallback {
 					Path childName = theFilePath.getName(startPathAt++);
 					targetId = device.getOrCreateChildFolderId(targetId, childName.toString());
 				}
-				String itemId = device.getOrCreateItem(targetId, theFile);
+				String itemId = device.getOrCreateItem(targetId, theFile, Boolean.TRUE.equals(mpc.overwrite));
 				if (itemId == null) {
 					log.error("getOrCreateItem returned with NULL");
 		            publisher.publishEvent(new ToastrMessage(null, "warn", "upload file", "adding file failed : " + theFile.getName()));

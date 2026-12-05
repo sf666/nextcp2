@@ -20,9 +20,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import java.util.List;
 import java.util.ArrayList;
 import java.util.Base64;
-import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 import java.util.regex.Pattern;
 import org.apache.commons.lang3.StringEscapeUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -784,46 +782,61 @@ public class UmsServerDevice extends MediaServerDevice implements ExtendedApiMed
 				return item.objectID;
 			}
 		}
-		// A freshly created item is a stub of a few bytes that the server cannot read as audio yet. If it was imported, it
-		// may lay in other containers
-		String id = findByTitle(resultContainer.containerDto, title);
-		if (id == null) {
-			id = findByTitle(resultContainer.albumDto, title);
-		}
-		if (id != null) {
-			log.info("browseChildrenSearchItem : found {} outside the music items, returning id {}", title, id);
-			return id;
-		}
-		log.info("no objects found in container {} for title {}", objectId, title);
+		log.info("no complete music item found in container {} for title {}", objectId, title);
 		return null;
 	}
 
 	private String findByTitle(List<ContainerDto> candidates, String title) {
-		if (candidates == null) {
-			return null;
-		}
-		for (ContainerDto candidate : candidates) {
-			if (candidate != null && title.equalsIgnoreCase(candidate.title)) {
-				return candidate.id;
+		if (candidates != null) {
+			for (ContainerDto candidate : candidates) {
+				if (candidate != null && title.equalsIgnoreCase(candidate.title)) {
+					return candidate.id;
+				}
 			}
 		}
 		return null;
 	}
 
 	@Override
-	public String getOrCreateItem(String parentContainerId, File file) throws Exception {
-		String itemId = browseChildrenSearchItem(parentContainerId, file.getName().toString());
-		if (itemId == null) {
-			Item item = createItem(parentContainerId, file);
-			if (item == null) {
-				log.error("could not create item in parent container id {} with filename {}", parentContainerId, file.getName().toString());
-				throw new RuntimeException("item could no be created");
+	public String getOrCreateItem(String parentContainerId, File file, boolean overwrite) throws Exception {
+		String itemId = browseChildrenSearchItem(parentContainerId, file.getName());
+		if (itemId != null) {
+			BrowseInput input = new BrowseInput();
+			input.ObjectID = itemId;
+			input.BrowseFlag = "BrowseMetadata";
+			input.Filter = "*";
+			input.StartingIndex = 0L;
+			input.RequestedCount = 0L;
+			input.SortCriteria = "";
+			BrowseOutput result = getContentDirectoryService().browse(input);
+			DIDLContent content = new DIDLParser().parse(result.Result);
+			if (isUploadPlaceholder(content)) {
+				// UMS validates that the existing file is still its placeholder before returning it.
+				Item item = createItem(parentContainerId, file);
+				if (item == null) {
+					throw new IllegalStateException("Could not reopen upload placeholder for " + file.getName());
+				}
+				return item.getId();
 			}
-			return item.getId();
-		} else {
-			log.info("getOrCreateItem : returning itemID {}", itemId);
+			if (overwrite) {
+				importFile(content, file);
+			}
 			return itemId;
 		}
+		Item item = createItem(parentContainerId, file);
+		if (item == null) {
+			throw new IllegalStateException("Could not create media server item for " + file.getName());
+		}
+		return item.getId();
+	}
+
+	static boolean isUploadPlaceholder(DIDLContent content) {
+		if (content == null || content.getItems().isEmpty()) {
+			return false;
+		}
+		return content.getItems().getFirst().getResources().stream().anyMatch(resource ->
+			resource.getValue() != null && resource.getValue().contains("/variant/original/") &&
+			Long.valueOf(17L).equals(resource.getSize()));
 	}
 
 	@Override
@@ -862,42 +875,28 @@ public class UmsServerDevice extends MediaServerDevice implements ExtendedApiMed
 		}
 	}
 
-	// Upload file ...
-	private void importFile(DIDLContent content, File file) {
-		log.debug("importing resource from {}", file.getName());
-		for (Res resource : content.getItems().get(0).getResources()) {
-			if (resource.getProtocolInfo().getContentFormat().toLowerCase().startsWith("audio")) {
-				if (resource.getImportUri().toString().endsWith("null")) {
-					log.error("import uri ends with NULL");
-				} else {
-					log.info("import uri : " + resource.getImportUri());
-				}
-
-				try {
-					// Send POST request with file upload
-					MultiPartRequestContent multiPart = new MultiPartRequestContent();
-					PathRequestContent fileContent = new PathRequestContent(file.toPath());
-
-					multiPart.addPart(
-						new MultiPart.ContentSourcePart("filename", file.getAbsoluteFile().getName(), HttpFields.EMPTY, fileContent));
-					multiPart.close();
-
-					ContentResponse response = httpClient.POST(resource.getImportUri()).body(multiPart).timeout(10, TimeUnit.SECONDS)
-						.send();
-
-					log.info("upload response code : " + response.getStatus());
-				} catch (InterruptedException e) {
-					Thread.currentThread().interrupt();
-					log.error("importFile interrupted", e);
-				} catch (TimeoutException e) {
-					log.error("importFile timeout", e);
-				} catch (ExecutionException e) {
-					log.error("importFile execution error", e);
-				} catch (Exception e) {
-					log.error("importFile", e);
-				}
-				break;
+	private void importFile(DIDLContent content, File file) throws Exception {
+		if (content == null || content.getItems().isEmpty()) {
+			throw new IllegalStateException("Media server returned no item for " + file.getName());
+		}
+		URI importUri = content.getItems().getFirst().getResources().stream()
+			.map(Res::getImportUri)
+			.filter(uri -> uri != null && !uri.toString().endsWith("null"))
+			.findFirst()
+			.orElseThrow(() -> new IllegalStateException("Media server did not provide an import URI for " + file.getName()));
+		MultiPartRequestContent multiPart = new MultiPartRequestContent();
+		multiPart.addPart(new MultiPart.ContentSourcePart("filename", file.getName(), HttpFields.EMPTY,
+			new PathRequestContent(file.toPath())));
+		multiPart.close();
+		try {
+			ContentResponse response = httpClient.POST(importUri).body(multiPart).timeout(5, TimeUnit.MINUTES).send();
+			if (response.getStatus() < 200 || response.getStatus() >= 300) {
+				throw new IllegalStateException("Media server upload failed with HTTP " + response.getStatus());
 			}
+			log.info("Uploaded {} to media server (HTTP {})", file.getName(), response.getStatus());
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			throw e;
 		}
 	}
 

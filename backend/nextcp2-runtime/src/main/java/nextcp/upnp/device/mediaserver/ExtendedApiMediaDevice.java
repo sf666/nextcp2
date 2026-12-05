@@ -77,7 +77,7 @@ public interface ExtendedApiMediaDevice
 	
 	public String getOrCreateChildFolderId(String parentContainerId, String folderName) throws Exception;
 	
-	public String getOrCreateItem(String parentContainerId, File file) throws Exception;
+	public String getOrCreateItem(String parentContainerId, File file, boolean overwrite) throws Exception;
 	
 	// Configuration Services
     
