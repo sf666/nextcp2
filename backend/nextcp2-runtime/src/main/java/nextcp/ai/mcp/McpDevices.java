@@ -67,8 +67,6 @@ public class McpDevices {
 	@Autowired
 	private FileConfigPersistence configPersistence;
 
-	private Collection<ItemDto> availableMediaRendererRadioStations = null;
-	
 	private MediaRendererDevice selectedMediaRenderer = null;
 
 	private MediaServerDevice selectedMediaServer = null;
@@ -76,8 +74,7 @@ public class McpDevices {
 	/**
 	 * After bean initialization, try to resolve the persisted UDNs against the
 	 * UPnP {@link DeviceRegistry}. UPnP discovery may not have completed yet at
-	 * this point - in that case the DTOs remain null and are populated lazily
-	 * via {@link #getSelectedMediaRendererDto()} / {@link #getSelectedMediaServerDto()}.
+	 * this point. The tools resolve the persisted UDN on demand in that case.
 	 */
 	@PostConstruct
 	private void restoreSelectionFromConfig() {
@@ -88,7 +85,7 @@ public class McpDevices {
 		if (mcp.selectedRendererUdn != null && !mcp.selectedRendererUdn.isBlank()) {
 			MediaRendererDevice device = resolveRendererByUdn(mcp.selectedRendererUdn);
 			if (device != null) {
-				setSelectedMediaRenderer(device);
+				selectedMediaRenderer = device;
 				log.info("Restored selected Media Renderer from config: udn={}, friendlyName={}", device.getUdnAsString(), device.getFriendlyName());
 			} else {
 				log.info("Persisted Media Renderer UDN {} not yet available in registry; will resolve lazily", mcp.selectedRendererUdn);
@@ -105,38 +102,24 @@ public class McpDevices {
 		}
 	}
 
-	private void setSelectedMediaRenderer(MediaRendererDevice device) {
-		this.selectedMediaRenderer = device;
-		var radio = device.getRadioServiceBridge();
-		if (radio != null) {
-			availableMediaRendererRadioStations = radio.getRadioStations();
-		}
-	}
-
 	@Tool(name = "list_renderer_radio_station", description = """
-		Returns a list of available Media Renderer Radio Stations. Use this tool to collect preset readio stations from the currently selected
-		Media Renderer. The station names can then be used to play a station via the "play_radio_on_renderer" tool.
-		
-		This tool can return NULL or an empty list, if no preset radio stations are available on the selected Media Renderer.
-		In that case, use the "play_radio_on_renderer" tool to play a station by name without preset.
-			""")
+		Use when the user asks which radio presets are saved on the selected player.
+		Lists the player's own presets and returns an empty list if the player has no radio service.
+		For stations in the media server library, use search_radio_on_server to find them or play_radio_on_renderer to play one by name.
+		""")
 	public Collection<ItemDto> listMediaRendererRadioStation() {
 		log.info("UPnP command received: list_renderer_radio_station. List Radio Stations provided by media renderer.");
-		
-		if (availableMediaRendererRadioStations == null) {
-			log.info("No radio stations available from media renderer.");
-		}
-		return availableMediaRendererRadioStations;
+		var radio = requireRenderer().getRadioServiceBridge();
+		return radio == null ? List.of() : radio.getRadioStations();
 	}
 
 		
 	// Renderer
 	//
 	@Tool(name = "list_renderers", description = """
-		Returns a list of available Media Renderer UPnP devices (also called players) which are online.
-
-		Do not use this tool for getting the active or currently selected Media Renderer.
-			""")
+		Use when the user asks which players are available or names a speaker or player to use.
+		Lists discovered UPnP players with their names and UDNs. Use selected_renderer for the active player.
+		""")
 	public Collection<MediaRendererDto> listMediaRenderer() {
 		log.info("UPnP command received: list_renderers. List all available Media Renderer");
 
@@ -145,34 +128,25 @@ public class McpDevices {
 		return devices;
 	}
 
-	@Tool(name = "selected_renderer",     description = """
-        Returns the currently selected Media Renderer (UPnP device, also called player).
-
-        Use this tool when:
-        - The user asks about the active playback device.
-        - You need to know which speaker/player is currently controlled.
-        """)
+	@Tool(name = "selected_renderer", description = """
+		Use when the user asks which player or speaker nextCP/2 is controlling.
+		Reports the saved playback target and whether it is available. Reading the selection has no playback effect.
+		""")
 	public String getSelectedMediaRenderer() {
 		log.info("UPnP command received: selected_renderer. Get selected Media Renderer");
-		// Refresh from registry in case the device was persisted but only just discovered.
-		MediaRendererDto current = getSelectedMediaRendererDto();
-		if (current == null) {
-			return messageSource.getMessage("mcp.device.renderer.select.noSelection.response", null, Locale.ROOT);
-		}
-
-		var found = deviceRegistry.getAvailableMediaRenderer().stream().filter(renderer -> renderer.getUdnAsString().equals(current.udn))
-			.findFirst();
-
-		if (found.isPresent()) {
-			return messageSource.getMessage("mcp.device.renderer.select.response", new Object[] { current.friendlyName }, Locale.ROOT);
-		} else {
-			return messageSource.getMessage("mcp.device.renderer.select.notFound.response", new Object[] { current.friendlyName }, Locale.ROOT);
+		try {
+			return message("mcp.device.renderer.selected.response", requireRenderer().getFriendlyName());
+		} catch (IllegalStateException e) {
+			return e.getMessage();
 		}
 	}
 
-	@Tool(name = "select_renderer", description = "Selects a Media Renderer for subsequent MCP tool calls.")
+	@Tool(name = "select_renderer", description = """
+		Use when the user chooses the player or speaker for playback. Saves that player as the target for future MCP calls.
+		Resolve a player name with list_renderers and pass the exact UDN from that result. Selecting a player alone leaves playback as it is.
+		""")
 	public String selectMediaRenderer(
-		@ToolParam(description = "The exact UDN of the Media Renderer to control", required = true) String udn) {
+		@ToolParam(description = "The selected player's UDN copied from list_renderers", required = true) String udn) {
 		log.info("UPnP command received: select_renderer. Select Media Renderer - {}", udn);
 		var found = deviceRegistry.getAvailableMediaRenderer().stream().filter(renderer -> renderer.getUdnAsString().equals(udn))
 			.findFirst();
@@ -193,9 +167,8 @@ public class McpDevices {
 	// Server
 	//
 	@Tool(name = "list_server", description = """
-		Returns a list of available Media Server UPnP devices which are online.
-
-		Do not use this tool for getting the active or currently selected Media Server.
+		Use when the user asks which media libraries are available or names a media server to use.
+		Lists discovered UPnP media servers with their names and UDNs. Use selected_server for the active media library.
 		""")
 	public Collection<MediaServerDto> listMediaServer() {
 		log.info("Command received: list_server. List all available Media Server");
@@ -206,33 +179,24 @@ public class McpDevices {
 	}
 
 	@Tool(name = "selected_server", description = """
-        Returns the currently selected Media Server (UPnP device).
-        Use this tool when:
-        - The user wants to know on which server music, videos, or photos come from.
-        - You need to know the source/library where media files are stream from.
-        - The user asks 'Where is my music coming from?' or 'Which media server is active? '.
-        """)
+		Use when the user asks which media server or library nextCP/2 is searching.
+		Reports the saved media source and whether it is available.
+		""")
 	public String getSelectedMediaServer() {
 		log.info("UPnP command received: selected_server. Deliver selected Media Server ...");
-
-		MediaServerDto current = getSelectedMediaServerDto();
-		if (current == null) {
-			return messageSource.getMessage("mcp.device.server.select.noSelection.response", null, Locale.ROOT);
-		}
-
-		var found = deviceRegistry.getAvailableMediaServer().stream().filter(server -> server.getUdnAsString().equals(current.udn))
-			.findFirst();
-
-		if (found.isPresent()) {
-			return messageSource.getMessage("mcp.device.server.select.response", new Object[] { current.friendlyName }, Locale.ROOT);
-		} else {
-			return messageSource.getMessage("mcp.device.server.select.notFound.response", new Object[] { current.friendlyName }, Locale.ROOT);
+		try {
+			return message("mcp.device.server.selected.response", requireServer().getFriendlyName());
+		} catch (IllegalStateException e) {
+			return e.getMessage();
 		}
 	}
 
-	@Tool(name = "select_server", description = "Selects a Media Server for subsequent MCP tool calls.")
+	@Tool(name = "select_server", description = """
+		Use when the user chooses the media server or library to search. Saves that server as the source for future MCP calls.
+		Resolve a server name with list_server and pass the exact UDN from that result.
+		""")
 	public String selectMediaServer(
-		@ToolParam(description = "The exact UDN of the Media Server to control", required = true) String udn) {
+		@ToolParam(description = "The selected media server's UDN copied from list_server", required = true) String udn) {
 		log.info("UPnP command received: Select Media Server - {}", udn);
 		var found = deviceRegistry.getAvailableMediaServer().stream().filter(server -> server.getUdnAsString().equals(udn))
 			.findFirst();
@@ -249,11 +213,11 @@ public class McpDevices {
 	}
 
 	@Tool(name = "search_radio_on_server", description = """
-		Searches the selected Media Server for playable radio stations by name using UPnP ContentDirectory Search.
-		Returns up to ten matches ordered by star rating. This tool only searches and never starts playback.
-		Use selected_server or select_server to check or set the Media Server if needed.
+		Use when the user asks whether the selected media library has a radio station or wants a list of matching stations.
+		Returns up to ten playable stations ranked by star rating without starting playback. For a request to play a station,
+		use play_radio_on_renderer directly.
 		""")
-	public String searchRadioStations(@ToolParam(description = "The station name or part of it", required = true) String stationName) {
+	public String searchRadioStations(@ToolParam(description = "The station name or part of it, for example Smooth Mellow Jazz", required = true) String stationName) {
 		try {
 			return findRadioStations(stationName).stream().limit(10).map(this::describeStation).collect(Collectors.joining("\n"));
 		} catch (IllegalArgumentException | IllegalStateException e) {
@@ -262,12 +226,11 @@ public class McpDevices {
 	}
 
 	@Tool(name = "play_radio_on_renderer", description = """
-		Use this tool when the user asks to play a named radio station. It searches the selected Media Server for
-		UPnP audioBroadcast items and plays the highest-rated match on the selected Media Renderer. Pass the station
-		name as spoken, including when the word order differs from the catalog. No separate search tool call is needed.
-		Use selected_renderer or select_renderer and selected_server or select_server if a selection is needed.
+		Use when the user asks to play a named radio station, for example "Play the radio station Smooth Mellow Jazz".
+		Searches the selected media server and plays the highest-rated matching station on the selected player in one call.
+		Pass the station name as spoken. For a named recording or album, use play_song_on_renderer or play_album_on_renderer.
 		""")
-	public String playRadioStation(@ToolParam(description = "The name of the radio station to play", required = true) String stationName) {
+	public String playRadioStation(@ToolParam(description = "Only the station name, for example Smooth Mellow Jazz", required = true) String stationName) {
 		MediaRendererDevice renderer;
 		ItemDto station;
 		try {
@@ -291,9 +254,9 @@ public class McpDevices {
 	}
 
 	@Tool(name = "search_songs_on_server", description = """
-		Finds songs by full or partial title on the selected Media Server, optionally filtered by artist.
-		Returns up to ten matches with their artist, album and UPnP object ID. Does not start playback.
-		Use selected_server or select_server if a server selection is needed.
+		Use when the user asks to find songs or check which recordings are available on the selected media server.
+		Searches by full or partial song title and accepts an optional artist filter. Returns up to ten matches with
+		their artist, album and object ID without starting playback. To play a song, use play_song_on_renderer directly.
 		""")
 	public String searchSongs(
 		@ToolParam(description = "The song title or part of it") String title,
@@ -302,9 +265,9 @@ public class McpDevices {
 	}
 
 	@Tool(name = "search_albums_on_server", description = """
-		Finds albums by full or partial title on the selected Media Server, optionally filtered by album artist.
-		Returns up to ten matches with their artist and UPnP object ID. Does not start playback.
-		Use selected_server or select_server if a server selection is needed.
+		Use when the user asks to find albums or check which editions are available on the selected media server.
+		Searches by full or partial album title and accepts an optional album artist filter. Returns up to ten matches with
+		their artist and object ID without starting playback. To play an album, use play_album_on_renderer directly.
 		""")
 	public String searchAlbums(
 		@ToolParam(description = "The album title or part of it") String title,
@@ -313,28 +276,27 @@ public class McpDevices {
 	}
 
 	@Tool(name = "play_song_on_renderer", description = """
-		Use this tool when the user asks to play a song by title. Searches the selected Media Server and plays
-		the song on the selected Media Renderer. No separate search call is needed. Include the artist if known.
-		If multiple equally good matches remain, ask the user which version to play and retry with its object ID
-		and the same title query. Use select_server or select_renderer if a device selection is needed.
+		Use when the user asks to play a single song or track by title. Searches the selected media server and plays
+		the matching recording on the selected player in one call. Pass the title and, if known, the artist separately.
+		If the tool returns a list of choices, ask which recording to play and retry with its object ID and the original query.
 		""")
 	public String playSong(
-		@ToolParam(description = "The song title") String title,
+		@ToolParam(description = "Only the song title, for example Blue in Green") String title,
 		@ToolParam(description = "The song artist, if known", required = false) String artist,
-		@ToolParam(description = "The UPnP object ID from a song search or ambiguity response", required = false) String objectId) {
+		@ToolParam(description = "The UPnP object ID of the chosen song from a search or choice response for the same server and query", required = false) String objectId) {
 		return playMusic(title, artist, objectId, false);
 	}
 
 	@Tool(name = "play_album_on_renderer", description = """
-		Use this tool when the user asks to play an album by title. Searches the selected Media Server and
-		replaces the selected Media Renderer's queue with the album tracks in album order. Include the album
-		artist if known. If multiple equally good matches remain, ask the user which album to play and retry
-		with its object ID and the same title query. Use select_server or select_renderer if needed.
+		Use when the user asks to play a whole album by title. Searches the selected media server in the same call.
+		Replaces the selected player's queue and starts the album in track order. Pass the title and, if known,
+		the album artist separately. If the tool returns a list of choices, ask which album to play and retry with
+		its object ID and the original query.
 		""")
 	public String playAlbum(
-		@ToolParam(description = "The album title") String title,
+		@ToolParam(description = "Only the album title, for example Kind of Blue") String title,
 		@ToolParam(description = "The album artist, if known", required = false) String artist,
-		@ToolParam(description = "The UPnP object ID from an album search or ambiguity response", required = false) String objectId) {
+		@ToolParam(description = "The UPnP object ID of the chosen album from a search or choice response for the same server and query", required = false) String objectId) {
 		return playMusic(title, artist, objectId, true);
 	}
 
@@ -517,56 +479,12 @@ public class McpDevices {
 	}
 	
 	@Tool(name = "play_preset_radio_on_renderer", description = """
-			Plays a preset radio station on the selected Media Renderer. Get alle available preset radio stations via the "list_renderer_radio_station" tool first.
-			If no presets are available, use the "play_radio_on_renderer" tool to play a station by name.
-			
-		 	- Don't call this tool, if no media renderer is selected yet 
-			    - use get_selected_renderer to check if a renderer is already selected
-				- use the "select_renderer" tool first to select a renderer
-			
-			  
-			Use this tool when:
-		      - The user asks to play a specific radio station which matches to a preset on the selected Media Renderer.
+		Legacy compatibility endpoint. Renderer preset playback is unavailable through this tool.
+		Use list_renderer_radio_station to list the player's presets. Use play_radio_on_renderer to play a named
+		station from the selected media server library.
 		""")
-	public String playRadioStationPreset(@ToolParam(description = "The preset object of the radio station to play. ", required = true) ItemDto station) {
-		log.info("Command received: play_preset_radio_on_renderer - {}", station.title);
-		if (selectedMediaRenderer.hasOhPlaylistService()) {
-			log.info("Request : Playing preset radio station '{}'", station.title);
-			return "ok";
-		}
-		return "ok";
-	}
-
-	/**
-	 * Returns the currently selected Media Renderer as DTO. Resolves the persisted UDN lazily
-	 * if the device was not yet discovered at startup time.
-	 *
-	 * @return the selected {@link MediaRendererDto} or {@code null} if none is selected
-	 */
-	private MediaRendererDto getSelectedMediaRendererDto() {
-		if (selectedMediaRenderer == null) {
-			McpConfig mcp = getMcpConfig();
-			if (mcp != null && mcp.selectedRendererUdn != null && !mcp.selectedRendererUdn.isBlank()) {
-				selectedMediaRenderer = resolveRendererByUdn(mcp.selectedRendererUdn);
-			}
-		}
-		return selectedMediaRenderer == null ? null : selectedMediaRenderer.getAsDto();
-	}
-
-	/**
-	 * Returns the currently selected Media Server as DTO. Resolves the persisted UDN lazily
-	 * if the device was not yet discovered at startup time.
-	 *
-	 * @return the selected {@link MediaServerDto} or {@code null} if none is selected
-	 */
-	private MediaServerDto getSelectedMediaServerDto() {
-		if (selectedMediaServer == null) {
-			McpConfig mcp = getMcpConfig();
-			if (mcp != null && mcp.selectedServerUdn != null && !mcp.selectedServerUdn.isBlank()) {
-				selectedMediaServer = resolveServerByUdn(mcp.selectedServerUdn);
-			}
-		}
-		return selectedMediaServer == null ? null : selectedMediaServer.getAsDto();
+	public String playRadioStationPreset(@ToolParam(description = "Legacy renderer preset object", required = true) ItemDto station) {
+		return message("mcp.radio.preset.play.unavailable");
 	}
 
 	private McpConfig getMcpConfig() {

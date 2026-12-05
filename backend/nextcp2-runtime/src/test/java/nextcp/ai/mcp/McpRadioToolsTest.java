@@ -16,7 +16,9 @@ import java.util.List;
 import java.util.Map;
 import nextcp.config.SpringAiConfig;
 import nextcp.domainmodel.device.mediaserver.search.SearchSupport;
+import nextcp.domainmodel.device.services.IRadioService;
 import nextcp.dto.Config;
+import nextcp.dto.ItemDto;
 import nextcp.dto.McpConfig;
 import nextcp.dto.PlayRequestDto;
 import nextcp.dto.SearchRequestDto;
@@ -164,12 +166,47 @@ class McpRadioToolsTest {
 		verify(renderer, never()).playStream(any());
 	}
 
-	private String callRadioTool(String name, String stationName) throws Exception {
+	@Test
+	void listsPresetsFromTheCurrentlySelectedPlayer() {
+		var radio = mock(IRadioService.class);
+		var preset = new ItemDto();
+		preset.title = "Jazz Preset";
+		when(renderer.getRadioServiceBridge()).thenReturn(radio);
+		when(radio.getRadioStations()).thenReturn(List.of(preset));
+
+		assertEquals(List.of(preset), tools.listMediaRendererRadioStation());
+
+		var otherRenderer = mock(MediaRendererDevice.class);
+		when(otherRenderer.getUdnAsString()).thenReturn("other-player");
+		when(otherRenderer.getFriendlyName()).thenReturn("Other player");
+		when(registry.getAvailableMediaRenderer()).thenReturn(List.of(renderer, otherRenderer));
+		tools.selectMediaRenderer("other-player");
+
+		assertTrue(tools.listMediaRendererRadioStation().isEmpty());
+		verify(radio, times(1)).getRadioStations();
+	}
+
+	@Test
+	void presetPlaybackCompatibilityToolReportsUnavailability() throws Exception {
+		String response = callRadioTool("play_preset_radio_on_renderer", Map.of("title", "Jazz Preset"));
+
+		assertTrue(response.contains("Playback of renderer presets is unavailable"), response);
+		verify(renderer, never()).playStream(any());
+		verify(renderer, never()).getRadioServiceBridge();
+	}
+
+	@Test
+	void readsSavedDeviceSelectionsAsStatus() {
+		assertEquals("The selected player is " + RENDERER_NAME + ".", tools.getSelectedMediaRenderer());
+		assertEquals("The selected media server is " + SERVER_NAME + ".", tools.getSelectedMediaServer());
+	}
+
+	private String callRadioTool(String name, Object input) throws Exception {
 		ToolCallback tool = Arrays.stream(new SpringAiConfig().upnpControlPointTools(tools).getToolCallbacks())
 			.filter(callback -> callback.getToolDefinition().name().equals(name)).findFirst().orElseThrow();
 		var mapper = new ObjectMapper();
 		String parameter = mapper.readTree(tool.getToolDefinition().inputSchema()).get("required").get(0).asText();
-		return tool.call(mapper.writeValueAsString(Map.of(parameter, stationName)));
+		return tool.call(mapper.writeValueAsString(Map.of(parameter, input)));
 	}
 
 	private static String item(String id, String title, String objectClass, int rating, String url) {
