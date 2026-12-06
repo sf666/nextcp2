@@ -89,8 +89,13 @@ public class OhTransportBridge implements ITransport
     @Override
     public TransportServiceStateDto getCurrentTransportServiceState()
     {
+        TransportServiceStateDto cached = ohTransportEventListener.getCachedState();
+        if (cached != null)
+        {
+            return cached;
+        }
         TransportServiceStateDto dto = new TransportServiceStateDto();
-        
+
         ModeInfoOutput mod =  transportService.modeInfo();
         dto.canRepeat = mod.CanRepeat;
         dto.canShuffle = mod.CanShuffle;

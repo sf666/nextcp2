@@ -1,6 +1,7 @@
 package nextcp.upnp.device.mediarenderer.ohtransport;
 
 import org.jupnp.model.message.UpnpResponse;
+import org.jupnp.model.gena.CancelReason;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -13,6 +14,7 @@ public class OhTransportEventListener extends TransportServiceEventListenerImpl
     private static final Logger log = LoggerFactory.getLogger(OhTransportEventListener.class.getName());
     private MediaRendererDevice device = null;
     private boolean shouldPublishTransportServiceState = false;
+    private volatile TransportServiceStateDto cachedState;
 
     public OhTransportEventListener(MediaRendererDevice device)
     {
@@ -23,29 +25,45 @@ public class OhTransportEventListener extends TransportServiceEventListenerImpl
     @Override
     public void eventProcessed()
     {
-        publishState();
+        TransportServiceStateDto state = createState();
+        var variables = getStateVariable();
+        cachedState = variables.TransportState != null && variables.CanPause != null
+                && variables.CanSeek != null && variables.CanRepeat != null && variables.CanShuffle != null
+                && variables.CanSkipNext != null && variables.CanSkipPrevious != null
+                && variables.Repeat != null && variables.Shuffle != null ? state : null;
+        publishState(state);
     }
 
-    private void publishState()
+    private TransportServiceStateDto createState()
     {
-        if (!shouldPublishTransportServiceState)
-        {
-            return;
-        }
-
         TransportServiceStateDto dto = new TransportServiceStateDto();
 
         dto.udn = device.getUdnAsString();
-        dto.canPause = getStateVariable().CanPause;
-        dto.canRepeat = getStateVariable().CanRepeat;
-        dto.canSeek = getStateVariable().CanSeek;
-        dto.canShuffle = getStateVariable().CanShuffle;
-        dto.canSkipNext = getStateVariable().CanSkipNext;
-        dto.canSkipPrevious = getStateVariable().CanSkipPrevious;
+        dto.canPause = Boolean.TRUE.equals(getStateVariable().CanPause);
+        dto.canRepeat = Boolean.TRUE.equals(getStateVariable().CanRepeat);
+        dto.canSeek = Boolean.TRUE.equals(getStateVariable().CanSeek);
+        dto.canShuffle = Boolean.TRUE.equals(getStateVariable().CanShuffle);
+        dto.canSkipNext = Boolean.TRUE.equals(getStateVariable().CanSkipNext);
+        dto.canSkipPrevious = Boolean.TRUE.equals(getStateVariable().CanSkipPrevious);
         dto.repeat = Boolean.valueOf(getStateVariable().Repeat);
-        dto.shuffle = getStateVariable().Shuffle;
+        dto.shuffle = Boolean.TRUE.equals(getStateVariable().Shuffle);
         dto.transportState = getStateVariable().TransportState;
 
+        return dto;
+    }
+
+    public TransportServiceStateDto getCachedState()
+    {
+        TransportServiceStateDto state = cachedState;
+        if (state == null) return null;
+        return new TransportServiceStateDto(state.udn, state.transportState, state.canSkipNext,
+                state.canSkipPrevious, state.canRepeat, state.canShuffle, state.canSeek,
+                state.canPause, state.repeat, state.shuffle);
+    }
+
+    private void publishState(TransportServiceStateDto dto)
+    {
+        if (!shouldPublishTransportServiceState) return;
         device.getEventPublisher().publishEvent(dto);
         if (log.isDebugEnabled())
         {
@@ -65,6 +83,19 @@ public class OhTransportEventListener extends TransportServiceEventListenerImpl
 
     @Override
     public void failed(UpnpResponse responseStatus) {
-    	super.failed(responseStatus);
+        cachedState = null;
+        super.failed(responseStatus);
+    }
+
+    @Override
+    public void ended(CancelReason reason, UpnpResponse responseStatus) {
+        cachedState = null;
+        super.ended(reason, responseStatus);
+    }
+
+    @Override
+    public void eventsMissed(int numberOfMissedEvents) {
+        cachedState = null;
+        super.eventsMissed(numberOfMissedEvents);
     }
 }
