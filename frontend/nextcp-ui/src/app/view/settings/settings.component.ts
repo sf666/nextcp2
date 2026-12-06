@@ -30,6 +30,7 @@ import { firstValueFrom } from 'rxjs';
 import { form, FormField, maxLength } from '@angular/forms/signals';
 import { LayoutService } from 'src/app/service/layout.service';
 import { LocalPlayerService } from 'src/app/service/local-player.service';
+import { PlaybackAnimationService } from 'src/app/service/playback-animation.service';
 import { MatSlideToggleModule } from '@angular/material/slide-toggle';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
@@ -89,6 +90,7 @@ export class SettingsComponent implements OnInit {
   configService = inject(ConfigurationService);
   dtoGeneratorService = inject(DtoGeneratorService);
   localPlayerService = inject(LocalPlayerService);
+  protected readonly playbackAnimations = inject(PlaybackAnimationService);
   private dialog = inject(MatDialog);
   /** The template names the capability it explains. */
   protected readonly ServerFeature = ServerFeature;

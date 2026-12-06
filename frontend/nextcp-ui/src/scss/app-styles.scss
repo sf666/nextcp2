@@ -497,3 +497,10 @@ input {
         animation: none;
     }
 }
+
+// Keep status indicators visible without continuously animating them.
+.playback-animations-disabled .app-badge-dot--pulsing,
+.playback-animations-disabled .playing-eq-bar,
+.playback-animations-disabled .queue-lead__playing {
+    animation: none !important;
+}

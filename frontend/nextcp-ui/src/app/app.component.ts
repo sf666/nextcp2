@@ -9,6 +9,7 @@ import { MatProgressSpinner } from '@angular/material/progress-spinner';
 import { RouterOutlet } from '@angular/router';
 import { AppVisibilityService } from './service/app-visibility/app-visibility-service.service';
 import { LocalVideoPlayerService } from './service/local-video-player.service';
+import { PlaybackAnimationService } from './service/playback-animation.service';
 import { supportsBackdropFilter } from './util/browser-capabilities';
 
 @Component({
@@ -26,6 +27,7 @@ import { supportsBackdropFilter } from './util/browser-capabilities';
   ],
 })
 export class AppComponent {
+  private readonly playbackAnimations = inject(PlaybackAnimationService);
   layoutService = inject(LayoutService);
   spinnerService = inject(SpinnerService);
   protected readonly videoPlayer = inject(LocalVideoPlayerService);
