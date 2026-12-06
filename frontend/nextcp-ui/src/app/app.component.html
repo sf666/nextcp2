@@ -2,9 +2,11 @@
   <div class="app-root">
 
     <div class="spinner-overlay" [class.spinner-overlay--visible]="spinnerService.isLoading()">
-      <div class="spinner">
-        <mat-spinner [diameter]="50" mode="indeterminate"></mat-spinner>
-      </div>
+      @if (spinnerService.isLoading()) {
+        <div class="spinner">
+          <mat-spinner [diameter]="50" mode="indeterminate"></mat-spinner>
+        </div>
+      }
     </div>
 
     @if (layoutService.sidebarVisible()) {
