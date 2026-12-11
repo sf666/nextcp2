@@ -1,11 +1,15 @@
 package nextcp.db;
 
-import java.io.IOException;
+import java.io.InputStream;
 import java.io.InputStreamReader;
-import java.util.ArrayList;
+import java.io.EOFException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.time.Instant;
 import java.util.List;
-
-import javax.sql.DataSource;
 
 import org.apache.commons.lang3.StringUtils;
 import org.apache.ibatis.datasource.pooled.PooledDataSource;
@@ -14,169 +18,167 @@ import org.apache.ibatis.session.Configuration;
 import org.apache.ibatis.session.SqlSession;
 import org.apache.ibatis.session.SqlSessionFactory;
 import org.apache.ibatis.session.SqlSessionFactoryBuilder;
-import org.apache.ibatis.transaction.TransactionFactory;
 import org.apache.ibatis.transaction.jdbc.JdbcTransactionFactory;
+import org.h2.api.ErrorCode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.DisposableBean;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import nextcp.db.sql.DatabaseMapper;
 
-/**
- * This service creates SqlSessionFactories for other modules. Supply a mapper list to acquire a SqlSessionFactory which can be reused.
- * 
- */
+/** Creates database sessions and maintains the on-disk database. */
 @Service
-public class SessionManager
+public class SessionManager implements DisposableBean
 {
-    private static final Logger log = LoggerFactory.getLogger(SessionManager.class.getName());
-
-    private SqlSessionFactory sqlSessionFactory = null;
-
-    private DatabaseConfig config;
-
-    private TransactionFactory transactionFactory = null;
-
-    private Environment environment = null;
-
-    // Schema update constants. Update this value to the latest SQL script number in /resources/sql directory
-    private final int TARGET_DB_SCHEMA = 2;
+    private static final Logger log = LoggerFactory.getLogger(SessionManager.class);
+    private static final int TARGET_DB_SCHEMA = 2;
+    private final String filename;
+    private final PooledDataSource dataSource;
+    private final Environment environment;
+    private SqlSessionFactory sqlSessionFactory;
+    private DatabaseBackup backup;
 
     @Autowired
     public SessionManager(DatabaseConfig config)
     {
-        this.config = config;
-
         if (StringUtils.isBlank(config.databaseFilename))
         {
-            throw new RuntimeException("Configuration 'databaseFilename' must be provided.");
+            throw new IllegalArgumentException("Configuration 'databaseFilename' must be provided.");
         }
-        else
+        filename = config.databaseFilename;
+        log.info("Using database path: {}", filename);
+        dataSource = new PooledDataSource("org.h2.Driver", "jdbc:h2:" + filename, "sa", "");
+        environment = new Environment("development", new JdbcTransactionFactory(), dataSource);
+        getSessionFactory(List.of(DatabaseMapper.class));
+        boolean fileDatabase = !filename.startsWith("mem:") && !filename.startsWith("tcp:") && !filename.startsWith("ssl:");
+        if (fileDatabase && !filename.contains(";"))
         {
-            try
-            {
-                transactionFactory = new JdbcTransactionFactory();
-                environment = new Environment("development", transactionFactory, getDataSource());
-            }
-            catch (Exception e)
-            {
-                log.warn("cannot create datbase connection. Database support is disabled.", e);
-            }
+            backup = new DatabaseBackup(filename);
         }
-
-        List<Class<?>> mapper = new ArrayList<Class<?>>();
-        mapper.add(DatabaseMapper.class);
-        sqlSessionFactory = getSessionFactory(mapper);
-
-        updateDatabaseToCurrentSchema();
+        boolean recovered = false;
+        try
+        {
+            updateDatabaseToCurrentSchema();
+        }
+        catch (RuntimeException e)
+        {
+            if (backup == null || !isCorruption(e)) { throw e; }
+            recover(e);
+            recovered = true;
+        }
+        if (backup != null) { backup.start(recovered); }
     }
 
-    /**
-     * This method returns the SqlSessionFactory used by this Session-Manager
-     * 
-     * @return
-     */
-    public SqlSessionFactory getSessionFactory()
-    {
-        return sqlSessionFactory;
-    }
+    public SqlSessionFactory getSessionFactory() { return sqlSessionFactory; }
 
-    /**
-     * This method returns a new SqlSessionFactory configured with supplied Mapping classes
-     * 
-     * @return
-     */
     public SqlSessionFactory getSessionFactory(List<Class<?>> mapperList)
     {
-        if (environment == null)
-        {
-            throw new RuntimeException("database not initialized.");
-        }
         Configuration configuration = new Configuration(environment);
-        for (Class<?> mapper : mapperList)
-        {
-            configuration.addMapper(mapper);
-        }
+        for (Class<?> mapper : mapperList) { configuration.addMapper(mapper); }
         sqlSessionFactory = new SqlSessionFactoryBuilder().build(configuration);
         return sqlSessionFactory;
     }
 
-    /**
-     * Easy schema update concept ... just increment sql-script number ... On heavy concurrent work, this will not suit. Use something like firefly instead
-     */
     public void updateDatabaseToCurrentSchema()
     {
-        try
+        int currentVersion = getCurrentSchemaVersion();
+        if (currentVersion > TARGET_DB_SCHEMA)
         {
-            int currentVersion = getCurrentSchemaVersion();
-            while (currentVersion < TARGET_DB_SCHEMA)
-            {
-                currentVersion++;
-                String sqlScriptPath = String.format("/sql/%d.sql", currentVersion);
-                runScript(sqlScriptPath);
-            }
+            throw new IllegalStateException("Database schema is newer than this application: " + currentVersion);
         }
-        catch (Exception e)
+        while (currentVersion < TARGET_DB_SCHEMA) { runScript(String.format("/sql/%d.sql", ++currentVersion)); }
+        try (SqlSession session = sqlSessionFactory.openSession();
+             Statement statement = session.getConnection().createStatement())
         {
-            log.warn("cannot update database.", e);
+            statement.executeQuery("SELECT COUNT(*) FROM JSON_STORE").close();
         }
+        catch (SQLException e) { throw new IllegalStateException("Cannot verify database schema", e); }
     }
 
-    private void runScript(String sqlScriptPath)
+    private void runScript(String path)
     {
-        try (InputStreamReader isr = new InputStreamReader(SessionManager.class.getResourceAsStream(sqlScriptPath)))
+        try (InputStream resource = SessionManager.class.getResourceAsStream(path);
+             InputStreamReader reader = new InputStreamReader(resource, StandardCharsets.UTF_8);
+             SqlSession session = sqlSessionFactory.openSession())
         {
-            org.apache.ibatis.jdbc.ScriptRunner scriptRunner = new org.apache.ibatis.jdbc.ScriptRunner(sqlSessionFactory.openSession().getConnection());
-            scriptRunner.runScript(isr);
-
+            org.apache.ibatis.jdbc.ScriptRunner runner = new org.apache.ibatis.jdbc.ScriptRunner(session.getConnection());
+            runner.setStopOnError(true);
+            runner.runScript(reader);
+            session.commit();
         }
-        catch (IOException e)
-        {
-            log.error("sql script error", e);
-        }
+        catch (Exception e) { throw new IllegalStateException("Cannot update database using " + path, e); }
     }
 
-    /**
-     * 
-     * @return
-     */
     public int getCurrentSchemaVersion()
     {
         try (SqlSession session = sqlSessionFactory.openSession())
         {
             Integer count = session.selectOne("nextcp.db.sql.DatabaseMapper.findTableName", "DATABASE_CONFIG");
-            if (count == 0)
+            if (count == 0) { return 0; }
+            Integer version = session.selectOne("nextcp.db.sql.DatabaseMapper.selectSchemaVersion");
+            if (version == null) { throw new IllegalStateException("Database schema version is missing"); }
+            return version;
+        }
+    }
+
+    private static boolean isCorruption(Throwable failure)
+    {
+        boolean ioError = false;
+        boolean truncated = false;
+        for (Throwable cause = failure; cause != null; cause = cause.getCause())
+        {
+            if (cause instanceof SQLException sql && sql.getErrorCode() == ErrorCode.FILE_CORRUPTED_1) { return true; }
+            if (cause instanceof SQLException sql && sql.getErrorCode() == ErrorCode.IO_EXCEPTION_1) { ioError = true; }
+            if (cause instanceof EOFException) { truncated = true; }
+        }
+        return ioError && truncated;
+    }
+
+    private void recover(Exception failure)
+    {
+        log.error("Database corruption detected; preserving the database and attempting recovery", failure);
+        dataSource.forceCloseAll();
+        Path database = Path.of(filename + ".mv.db");
+        try
+        {
+            if (!Files.isRegularFile(database)) { throw new IllegalStateException("Corrupt database file not found: " + database); }
+            Path preserved = database.resolveSibling(database.getFileName() + ".corrupt-" + Instant.now().toEpochMilli());
+            Files.move(database, preserved);
+            log.error("Preserved corrupt database at {}", preserved);
+            if (Files.isRegularFile(backup.backupPath()))
             {
-                return 0;
+                Path savedBackup = backup.backupPath().resolveSibling(backup.backupPath().getFileName()
+                    + ".recovery-" + Instant.now().toEpochMilli());
+                Files.copy(backup.backupPath(), savedBackup);
+                log.warn("Preserved the pre-recovery backup at {}", savedBackup);
+                try
+                {
+                    backup.restore();
+                    updateDatabaseToCurrentSchema();
+                    log.warn("Restored database from {}", backup.backupPath());
+                    return;
+                }
+                catch (Exception restoreFailure)
+                {
+                    log.error("Database backup could not be restored; preserving the attempted restore", restoreFailure);
+                    dataSource.forceCloseAll();
+                    if (Files.exists(database))
+                    {
+                        Files.move(database, database.resolveSibling(database.getFileName() + ".failed-restore-" + Instant.now().toEpochMilli()));
+                    }
+                }
             }
-            return session.selectOne("nextcp.db.sql.DatabaseMapper.selectSchemaVersion");
+            log.error("Creating an empty database; saved settings since the last usable backup are unavailable");
+            updateDatabaseToCurrentSchema();
         }
-        catch (Exception e)
-        {
-            rebuildDbFromScratch();
-            // remove this exception, after above method is implemented
-            log.error("DB error", e);
-            throw new RuntimeException("Database is corrupt.");
-        }
+        catch (Exception e) { throw new IllegalStateException("Database recovery failed; preserved files must be inspected", e); }
     }
 
-    private void rebuildDbFromScratch()
+    @Override public void destroy()
     {
-        // Not implemented yet ...
+        if (backup != null) { backup.close(); }
+        dataSource.forceCloseAll();
     }
-
-    private DataSource getDataSource()
-    {
-        if (StringUtils.isBlank(config.databaseFilename))
-        {
-            log.warn("missing database filename.");
-            return null;
-        }
-        log.info("using database path : " + config.databaseFilename == null ? "UNSET" : config.databaseFilename);
-        String dbUrl = String.format("jdbc:h2:%s", config.databaseFilename);
-        PooledDataSource dataSource = new PooledDataSource("org.h2.Driver", dbUrl, "sa", "");
-        return dataSource;
-    }
-
 }
