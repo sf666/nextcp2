@@ -214,6 +214,36 @@ public class TestDtoBuilder
     }
 
     @Test
+    public void testUmsPlaybackUsesOriginalFlacWithRendererMimeAlias() throws Exception
+    {
+        DtoBuilder builder = new DtoBuilder();
+        String base = "http://ums:5001/ums/media/cp/123/variant/";
+        MusicTrack track = new MusicTrack("123", "0", "Track", "Artist", "Album", "Artist");
+        Res original = resource("audio/flac", base + "original/song.flac", "DLNA.ORG_CI=0");
+        original.setDuration("0:04:28.000");
+        track.addResource(original);
+        track.addResource(resource("audio/wav", base + "wav/song.flac.wav", "DLNA.ORG_CI=1"));
+        ItemDto item = builder.buildItemDto(track, "server");
+
+        var playback = builder.selectUmsPlayback(item.streamingURL, item.currentTrackMetadata,
+                () -> "http-get:*:audio/wav:*,http-get:*:audio/x-flac:*").orElseThrow();
+        assertEquals(original.getValue(), playback.url());
+        Res selected = new DIDLParser().parse(playback.metadata()).getItems().getFirst().getResources().getFirst();
+        assertEquals("audio/x-flac", selected.getProtocolInfo().getContentFormat());
+        assertEquals("DLNA.ORG_CI=0", selected.getProtocolInfo().getAdditionalInfo());
+        assertEquals("0:04:28.000", selected.getDuration());
+        assertEquals("audio/flac", original.getProtocolInfo().getContentFormat());
+
+        var exact = builder.selectUmsPlayback(item.streamingURL, item.currentTrackMetadata,
+                () -> "http-get:*:audio/x-flac:*,http-get:*:audio/flac:*").orElseThrow();
+        assertEquals("audio/flac", new DIDLParser().parse(exact.metadata()).getItems().getFirst()
+                .getResources().getFirst().getProtocolInfo().getContentFormat());
+        var fallback = builder.selectUmsPlayback(item.streamingURL, item.currentTrackMetadata,
+                () -> "http-get:*:audio/wav:*,http-get:*:audio/x-flac:DLNA.ORG_PN=OTHER").orElseThrow();
+        assertEquals(base + "wav/song.flac.wav", fallback.url());
+    }
+
+    @Test
     public void testWithoutAutoUsesTheFirstNonemptyAudioForUrlAndFormat()
     {
         DtoBuilder builder = new DtoBuilder();

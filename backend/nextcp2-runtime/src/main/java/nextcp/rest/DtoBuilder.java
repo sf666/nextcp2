@@ -969,11 +969,22 @@ public class DtoBuilder
                 }
             }
             Res selected = original.get();
-            if (sink.stream().noneMatch(entry -> acceptsProtocol(entry, original.get().getProtocolInfo())))
+            ProtocolInfo selectedProtocol = compatibleProtocol(sink, selected.getProtocolInfo());
+            if (selectedProtocol == null)
             {
-                selected = alternatives.stream().filter(resource -> sink.stream()
-                        .anyMatch(entry -> acceptsProtocol(entry, resource.getProtocolInfo()))).findFirst().orElse(selected);
+                for (Res alternative : alternatives)
+                {
+                    ProtocolInfo compatible = compatibleProtocol(sink, alternative.getProtocolInfo());
+                    if (compatible != null)
+                    {
+                        selected = alternative;
+                        selectedProtocol = compatible;
+                        break;
+                    }
+                }
             }
+            if (selectedProtocol != null)
+                selected.setProtocolInfo(selectedProtocol);
             item.setResources(new ArrayList<>(List.of(selected)));
             return Optional.of(new PlaybackResource(selected.getValue(), didlParser.generate(content, false),
                     extractAudioFormatFromResourceField(selected)));
@@ -983,6 +994,27 @@ public class DtoBuilder
             log.debug("Could not select the UMS playback resource", e);
             return Optional.empty();
         }
+    }
+
+    private ProtocolInfo compatibleProtocol(List<ProtocolInfo> sink, ProtocolInfo source)
+    {
+        if (sink.stream().anyMatch(entry -> acceptsProtocol(entry, source)))
+            return source;
+
+        String format = source.getContentFormat();
+        String base = StringUtils.substringBefore(format, ";");
+        String alias;
+        if ("audio/flac".equalsIgnoreCase(base))
+            alias = "audio/x-flac";
+        else if ("audio/x-flac".equalsIgnoreCase(base))
+            alias = "audio/flac";
+        else
+            return null;
+
+        String parameters = format.substring(base.length());
+        ProtocolInfo adapted = new ProtocolInfo(source.getProtocol(), source.getNetwork(), alias + parameters,
+                source.getAdditionalInfo());
+        return sink.stream().anyMatch(entry -> acceptsProtocol(entry, adapted)) ? adapted : null;
     }
 
     private boolean isFixedAlternative(Res original, Res alternative)
