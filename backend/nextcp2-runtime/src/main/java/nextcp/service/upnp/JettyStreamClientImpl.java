@@ -20,6 +20,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import org.eclipse.jetty.client.BytesRequestContent;
 import org.eclipse.jetty.client.CompletableResponseListener;
 import org.eclipse.jetty.client.ContentResponse;
@@ -42,6 +43,7 @@ import org.jupnp.model.message.UpnpMessage;
 import org.jupnp.model.message.UpnpOperation;
 import org.jupnp.model.message.UpnpRequest;
 import org.jupnp.model.message.UpnpResponse;
+import org.jupnp.model.message.header.SoapActionHeader;
 import org.jupnp.model.message.header.UpnpHeader;
 import org.jupnp.transport.impl.jetty.StreamClientConfigurationImpl;
 import org.jupnp.transport.spi.AbstractStreamClient;
@@ -65,11 +67,13 @@ public class JettyStreamClientImpl extends AbstractStreamClient<StreamClientConf
 	/** A DIDL answer for a large folder is several MiB; Jetty's own default of 2 MiB is too small. */
 	private static final int MAX_RESPONSE_BYTES = 64 * 1024 * 1024;
 	protected final HttpClient httpClient;
+	private final AvTransportRequests avTransportRequests;
 
 	public JettyStreamClientImpl(StreamClientConfigurationImpl configuration) throws InitializationException {
 		this.configuration = configuration;
 
 		httpClient = new HttpClient();
+		avTransportRequests = new AvTransportRequests();
 
 		// These are some safety settings, we should never run into these timeouts as we
 		// do our own expiration checking
@@ -100,6 +104,19 @@ public class JettyStreamClientImpl extends AbstractStreamClient<StreamClientConf
 	@Override
 	public StreamClientConfigurationImpl getConfiguration() {
 		return configuration;
+	}
+
+	@Override
+	public StreamResponseMessage sendRequest(StreamRequestMessage message) throws InterruptedException {
+		if (message.getOperation().getMethod() == UpnpRequest.Method.POST) {
+			SoapActionHeader header = message.getHeaders().getFirstHeader(UpnpHeader.Type.SOAPACTION, SoapActionHeader.class);
+			if (header != null && header.getValue() != null
+					&& "schemas-upnp-org".equals(header.getValue().getNamespace())
+					&& "AVTransport".equals(header.getValue().getType())) {
+				return avTransportRequests.sendRequest(message);
+			}
+		}
+		return super.sendRequest(message);
 	}
 
 	@Override
@@ -203,6 +220,10 @@ public class JettyStreamClientImpl extends AbstractStreamClient<StreamClientConf
 				}
 				return responseMessage;
 			} catch (final Exception e) {
+				if (e instanceof TimeoutException || e instanceof InterruptedException) {
+					// The callable can time out before jUPnP's wait does. Release the Jetty slot either way.
+					request.abort(e);
+				}
 				// Everything, not just RuntimeException: a timeout or a broken connection arrives as
 				// a checked exception, and jUPnP turns a failed call into a bare "no HTTP response".
 				// Swallowing the cause here left the only trace of why a device went silent nowhere.
@@ -224,7 +245,7 @@ public class JettyStreamClientImpl extends AbstractStreamClient<StreamClientConf
 			// logging rules of the StreamClient#sendRequest() method
 			LOGGER.trace("Illegal state: {}", t.getMessage());
 			return true;
-		} else if (t != null && t.getMessage().contains("HTTP protocol violation")) {
+		} else if (t != null && t.getMessage() != null && t.getMessage().contains("HTTP protocol violation")) {
 			SpecificationViolationReporter.report(t.getMessage());
 			return true;
 		}
@@ -238,6 +259,46 @@ public class JettyStreamClientImpl extends AbstractStreamClient<StreamClientConf
 			httpClient.stop();
 		} catch (Exception e) {
 			LOGGER.info("Shutting down of HTTP client throwed exception", e);
+		}
+	}
+
+	/**
+	 * AVTransport actions share a single URI. Failed polls must not suppress a later command
+	 * after the renderer has come back. Use the same Jetty pool and deadlines without jUPnP's
+	 * per-URI cooldown for this service.
+	 */
+	private final class AvTransportRequests extends AbstractStreamClient<StreamClientConfigurationImpl, Request> {
+		private final StreamClientConfigurationImpl configurationWithoutCooldown = new StreamClientConfigurationImpl(
+				configuration.getRequestExecutorService(), configuration.getTimeoutSeconds(), configuration.getLogWarningSeconds(), 0, 0);
+
+		@Override
+		public StreamClientConfigurationImpl getConfiguration() {
+			return configurationWithoutCooldown;
+		}
+
+		@Override
+		protected Request createRequest(StreamRequestMessage message) {
+			return JettyStreamClientImpl.this.createRequest(message);
+		}
+
+		@Override
+		protected Callable<StreamResponseMessage> createCallable(StreamRequestMessage message, Request request) {
+			return JettyStreamClientImpl.this.createCallable(message, request);
+		}
+
+		@Override
+		protected void abort(Request request) {
+			JettyStreamClientImpl.this.abort(request);
+		}
+
+		@Override
+		protected boolean logExecutionException(Throwable cause) {
+			return JettyStreamClientImpl.this.logExecutionException(cause);
+		}
+
+		@Override
+		public void stop() {
+			// The registered client owns and stops the shared Jetty pool.
 		}
 	}
 
