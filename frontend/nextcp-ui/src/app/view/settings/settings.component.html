@@ -362,7 +362,7 @@
           <select [(ngModel)]="configService.applicationConfig.upnpBindInterface" name="FORM_upnp_bin" id="FORM_upnp_bin"
             class="block py-2.5 px-0 w-full text-sm bg-transparent border-0 border-b-2 appearance-none text-white border-gray-600 focus:border-blue-500 focus:outline-none focus:ring-0 peer">
             @for (bindInterface of configService.availableBindInterfaces(); track bindInterface) {
-              <option [value]="bindInterface">{{bindInterface}}</option>
+              <option [value]="bindInterface">{{bindInterface || 'Automatic'}}</option>
             }
           </select>
           <label for="FORM_upnp_bin"

@@ -129,7 +129,7 @@ Additional UMS server actions, available when the active media server is a UMS i
 
 <Group title="UPnP">
   <Field name="Generate UPnP code">If <code>true</code>, <code>JUPnP</code> access wrappers are generated for discovered UPnP services.</Field>
-  <Field name="bind interface stream server">Leave empty to bind to all interfaces. Changes require a restart.<Note>If nextCP/2 runs inside a Docker container, select the host interface here.</Note></Field>
+  <Field name="bind interface stream server">The default <code>Automatic</code> setting selects a network interface at startup; normally no manual configuration is needed. If your media servers or players are not discovered because the wrong interface was selected, choose the interface connected to their network. Save the setting and restart nextCP/2 to apply changes.<Note>On Linux, Docker containers must use host networking so nextCP/2 can access the host interfaces. Existing saved interface selections remain active after an update; choose <code>Automatic</code> to use automatic selection.</Note></Field>
   <Field name="path for generated UPnP code">Folder where generated UPnP code is saved.</Field>
 </Group>
 

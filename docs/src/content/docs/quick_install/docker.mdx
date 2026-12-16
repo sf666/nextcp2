@@ -97,7 +97,7 @@ The image is configured entirely through environment variables — no file needs
 | `NEXTCP_DATA` | `/nextcp2_data` | Data directory (config, database, logs, upnp_code). Authoritative: nextCP/2 reads and writes its config here. Mount a volume at this path to persist it. |
 | `NEXTCP_LIB` | `/nextcp2/lib` | Device-driver library directory. The bundled McIntosh MA9000/MA12000 driver is shipped here, and the generated config points `libraryPath` at it so the driver is found. |
 | `NEXTCP_PORT` | `8085` | HTTP listen port used when the **default config is first generated**. Handy to avoid a port clash. Once a config exists, change the port there (`embeddedServerPort`) instead — this variable only seeds the initial value. |
-| `NEXTCP_BIND_INTERFACE` | *(auto-detected)* | Network interface for UPnP discovery and the stream server (`upnpBindInterface`, e.g. `eth0`). If unset, the container auto-detects the Docker host's primary interface on first start. Set it explicitly only if the wrong interface is picked (e.g. multiple NICs). |
+| `NEXTCP_BIND_INTERFACE` | *(auto-detected)* | Network interface for UPnP discovery and the stream server (`upnpBindInterface`, e.g. `eth0`). When the saved setting is empty, the interface is selected automatically at startup using a route probe. Set it explicitly if the wrong network is selected (e.g. multiple NICs). This variable seeds newly generated configurations only; existing saved values take precedence. |
 | `TZ` | `Europe/Berlin` | Container timezone; affects log timestamps. Set it to your own zone (e.g. `America/New_York`). |
 | `JAVA_TOOL_OPTIONS` | `-Xms1024m -Xmx2048m` | JVM options (heap, garbage collector, …). Override to tune memory or select a different GC as in the example above. |
 
@@ -124,9 +124,11 @@ If you prefer not to use UMS as your media server, you can either replace or rem
 Once the containers are running, you can access the NextCP/2 web interface at `http://localhost:8085` (or the IP address of your Docker host). 
 In the NextCP/2 web interface, navigate to the `App Settings` tab and scroll down to the `General Configuration` section.
 
-nextCP/2 **auto-detects the Docker host's primary network interface** on first start and sets `Bind Interface Stream Server` accordingly — usually no action is needed here. Verify it matches the interface you selected in the UMS configuration.
+The default setting, **Automatic**, selects a network interface when nextCP/2 starts. With `network_mode: host` on Linux, nextCP/2 can use the Docker host's interfaces; normally there is nothing to configure. Leave `Bind Interface Stream Server` on **Automatic** and check that your media servers and players are discovered.
 
-Only if the wrong interface was picked (e.g. the host has several NICs), correct it: set the `NEXTCP_BIND_INTERFACE` environment variable to the desired interface name and restart the container, or enter it in the `Bind Interface Stream Server` field and save.
+If devices are not discovered and the startup log shows that nextCP/2 selected the wrong network interface, choose the interface connected to your devices in `Bind Interface Stream Server`, save the setting, and restart nextCP/2. On hosts with multiple networks, the preferred route is a useful hint but cannot guarantee the right device network. For a newly generated configuration, `NEXTCP_BIND_INTERFACE` can instead set an explicit interface before first start; changing that environment variable does not override an existing saved configuration.
+
+Existing installations may already have a saved interface, including one selected by an older version. That selection stays in effect after an update. To use the new automatic selection, choose **Automatic**, save, and restart nextCP/2.
 
 <Image src={imgNextcp2} alt="" class="" />
 
@@ -161,7 +163,7 @@ If you already operate a reverse proxy such as Traefik (for TLS termination, a s
 
 ### Keep the container on the host network
 
-nextCP/2 must stay on `network_mode: host`. UPnP discovery (SSDP multicast), GENA event callbacks and the audio stream server all talk directly to renderers and media servers on your LAN, which does not work from a bridge network. The reverse proxy therefore only fronts the **web UI on port `8085`**. UPnP and streaming traffic keeps flowing directly over the LAN and bypasses the proxy — leave the `Bind Interface Stream Server` setting pointing at your host interface as described above. Do not try to route the stream server through the proxy. Use an OAuth-validating gateway for public MCP access. [MCP gateway setup](/nextcp2/integration/mcp/)
+nextCP/2 must stay on `network_mode: host`. UPnP discovery (SSDP multicast), GENA event callbacks and the audio stream server all talk directly to renderers and media servers on your LAN, which does not work from a bridge network. The reverse proxy therefore only fronts the **web UI on port `8085`**. UPnP and streaming traffic keeps flowing directly over the LAN and bypasses the proxy — use automatic selection or choose the host interface in `Bind Interface Stream Server` as described above. Do not try to route the stream server through the proxy. Use an OAuth-validating gateway for public MCP access. [MCP gateway setup](/nextcp2/integration/mcp/)
 
 ### Trust the proxy's forwarded headers
 
