@@ -215,6 +215,20 @@ export class ContentDirectoryService {
 
   public browsePath = signal<BrowseCrumb[]>([]);
 
+  /** The immediate parent is known even while the rest of the path is loading. */
+  public browseParent = computed<BrowseCrumb | undefined>(() => {
+    const path = this.browsePath();
+    const { currentContainer, parentFolderTitle } = this.currentContainerList();
+    const parentId = currentContainer?.parentID;
+    if (path.length === 0 || !parentId || parentId === '-1' || parentId === currentContainer.id) {
+      return undefined;
+    }
+
+    return path.at(-2)?.id === parentId
+      ? path.at(-2)
+      : { id: parentId, title: parentFolderTitle ?? '' };
+  });
+
   /**
    * The container this view treats as its top level. Each sidebar entry is its
    * own tree — Radio Networks starts at the AudioAddict node, My Albums at the

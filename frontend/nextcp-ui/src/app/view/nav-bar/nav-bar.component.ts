@@ -20,9 +20,8 @@ import { ScrollLoadHandler } from 'src/app/mediaserver/display-container/defs';
 
 /**
  * How many trailing crumbs stay visible when the path is too long to show in
- * full. Two keeps the current container plus the one it sits in, which is the
- * pair that tells you where you are; everything before it folds into the
- * overflow menu.
+ * full. Keep the two nearest ancestors inline and fold earlier ancestors
+ * into the overflow menu.
  */
 const VISIBLE_TAIL = 2;
 
@@ -58,10 +57,12 @@ export class NavBarComponent {
    * would say the same thing twice and add an entry that cannot be clicked. The
    * last crumb is therefore the parent — one tap up.
    */
-  private path = computed(() => {
+  ancestors = computed(() => {
     const full = this.searchContentDirectoryService.browsePath();
     return full.length > 0 ? full.slice(0, full.length - 1) : [];
   });
+
+  parent = this.searchContentDirectoryService.browseParent;
 
   /** True when the chain could not be traced back to the root. */
   pathTruncated = computed(() =>
@@ -72,13 +73,13 @@ export class NavBarComponent {
    * Crumbs hidden behind the overflow button. Empty while the whole path fits.
    */
   hiddenCrumbs = computed(() => {
-    const p = this.path();
+    const p = this.ancestors();
     return p.length > VISIBLE_TAIL ? p.slice(0, p.length - VISIBLE_TAIL) : [];
   });
 
-  /** Crumbs rendered inline, always including the current container. */
+  /** The nearest ancestors rendered inline. */
   visibleCrumbs = computed(() => {
-    const p = this.path();
+    const p = this.ancestors();
     return p.length > VISIBLE_TAIL ? p.slice(p.length - VISIBLE_TAIL) : p;
   });
 

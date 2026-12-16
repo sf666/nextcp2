@@ -9,7 +9,7 @@
     flex-grow : 1;
     width     : 100%;
     max-width : 420px;
-    min-width : 220px;
+    min-width : min(220px, 100%);
     height    : 2.6rem;
     padding   : 0 6px 0 4px;
     gap       : 2px;

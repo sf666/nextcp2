@@ -2,19 +2,63 @@
   <div id="navbar" class="navbar flex flex-nowrap font-light">
     <div class="flex m-2 min-w-0">
 
-      <button type="button" (click)="layoutService.toggleSidebar()" aria-controls="default-sidebar" [attr.aria-expanded]="layoutService.sidebarOpen()" class="inline-flex items-center p-2 me-3 text-sm text-gray-500 rounded-lg md:hidden hover:bg-gray-100 focus:outline-none focus:ring-2 focus:ring-gray-200 dark:text-gray-400 dark:hover:bg-gray-700 dark:focus:ring-gray-600">
+      <button type="button" (click)="layoutService.toggleSidebar()" aria-controls="default-sidebar" [attr.aria-expanded]="layoutService.sidebarOpen()" class="inline-flex shrink-0 items-center p-2 me-1 text-sm text-gray-500 rounded-lg md:hidden hover:bg-gray-100 focus:outline-none focus:ring-2 focus:ring-gray-200 dark:text-gray-400 dark:hover:bg-gray-700 dark:focus:ring-gray-600">
         <span class="sr-only">Open sidebar</span>
         <svg class="w-6 h-6" aria-hidden="true" fill="currentColor" viewBox="0 0 20 20" xmlns="http://www.w3.org/2000/svg">
           <path clip-rule="evenodd" fill-rule="evenodd" d="M2 4.75A.75.75 0 012.75 4h14.5a.75.75 0 010 1.5H2.75A.75.75 0 012 4.75zm0 10.5a.75.75 0 01.75-.75h7.5a.75.75 0 010 1.5h-7.5a.75.75 0 01-.75-.75zM2 10a.75.75 0 01.75-.75h14.5a.75.75 0 010 1.5H2.75A.75.75 0 012 10z"></path>
         </svg>
       </button>
 
+      <nav class="flex shrink-0 items-center lg:hidden" aria-label="Folder navigation">
+        @if (searchContext()) {
+          <button type="button" class="crumb crumb-mobile" (click)="gotoSearchOrigin()"
+                  [attr.aria-label]="'Back to ' + searchReturnLabel()" [title]="'Back to ' + searchReturnLabel()">
+            <span class="material-symbols-sharp" aria-hidden="true">arrow_back</span>
+          </button>
+        } @else if (parent(); as parentFolder) {
+          <button type="button" class="crumb crumb-mobile" (click)="gotoCrumb(parentFolder)"
+                  aria-label="Go to parent folder" [title]="parentFolder.title || 'Go to parent folder'">
+            <span class="material-symbols-sharp" aria-hidden="true">arrow_upward</span>
+          </button>
+        } @else if (homeButtonVisible()) {
+          <button type="button" class="crumb crumb-mobile" (click)="gotoRoot()" aria-label="Home" title="Home">
+            <span class="material-symbols-sharp" aria-hidden="true">home</span>
+          </button>
+        }
+
+        @if (!searchContext() && ancestors().length > 0) {
+          <div (keydown.escape)="overflowOpen.set(false)">
+            <button type="button" class="crumb crumb-mobile crumb-more" (click)="toggleOverflow()"
+                    [class.is-open]="overflowOpen()" [attr.aria-expanded]="overflowOpen()"
+                    aria-label="Show folder path" title="Show folder path">
+              <span class="material-symbols-sharp" aria-hidden="true">more_horiz</span>
+            </button>
+            @if (overflowOpen()) {
+              <div class="crumb-menu crumb-menu-mobile">
+                @if (homeButtonVisible()) {
+                  <button type="button" class="crumb-menu-item" (click)="gotoRoot()">
+                    <span class="material-symbols-sharp" aria-hidden="true">home</span>
+                    <span class="crumb-menu-label">Home</span>
+                  </button>
+                }
+                @for (crumb of ancestors(); track crumb.id) {
+                  <button type="button" class="crumb-menu-item" (click)="gotoCrumb(crumb)">
+                    <span class="material-symbols-sharp" aria-hidden="true">folder</span>
+                    <span class="crumb-menu-label">{{crumb.title}}</span>
+                  </button>
+                }
+              </div>
+            }
+          </div>
+        }
+      </nav>
+
       <!--
         Breadcrumb: home icon, then the ancestor chain. Long paths keep the last
         two crumbs inline and fold the rest into the overflow button, so the
         current container never gets pushed off screen.
       -->
-      <nav class="crumbs flex items-center min-w-0" aria-label="Breadcrumb">
+      <nav class="crumbs hidden items-center min-w-0 lg:flex" aria-label="Breadcrumb">
         @if (homeButtonVisible()) {
           <button type="button" class="crumb crumb-home" (click)="gotoRoot()" title="Home">
             <span class="material-symbols-sharp">home</span>
@@ -74,6 +118,6 @@
     </div>
 
     <div class="flex-spacer"></div>
-    <global-search class="flex flex-grow-1"></global-search>
+    <global-search class="flex min-w-0 flex-grow-1"></global-search>
   </div>
 </nav>

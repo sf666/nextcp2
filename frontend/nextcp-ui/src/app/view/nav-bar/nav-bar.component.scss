@@ -157,6 +157,13 @@
     font-size: 22px;
 }
 
+.crumb-mobile {
+    justify-content: center;
+    width          : 44px;
+    height         : 44px;
+    padding        : 0;
+}
+
 .crumb-sep {
     flex-shrink: 0;
     font-size  : 18px;
@@ -198,6 +205,13 @@
     backdrop-filter : var(--chrome-blur);
     border          : 1px solid var(--chrome-hair);
     box-shadow      : 0 12px 32px rgba(0, 0, 0, .55);
+}
+
+.crumb-menu-mobile {
+    // Position relative to the navbar so the menu fits narrow phone screens.
+    left     : 8px;
+    right    : 8px;
+    min-width: 0;
 }
 
 .crumb-menu-item {
